@@ -52,8 +52,13 @@ With a seed, these set to `1` play a scene: `THINKTANK_DEMO_NEXT`, `_CHOOSE` (wi
 `_TERRITORY="a second idea"`. `THINKTANK_MOCK_SLOW=20` makes each turn that many seconds slower.
 
 `scripts/shots.sh OUT_DIR` takes a screenshot of each main screen, and `swift scripts/record.swift PID SECONDS OUT.mov`
-records one window. The pictures in `docs/media` come from mock mode. Export clips at
-1400 pixels or wider with `img2webp -sharp_yuv -lossy -q 88`; lower quality turns the soft background into blocks.
+records one window. The pictures in `docs/media` come from mock mode. They are 10-bit AVIF with
+a little film grain, because 8-bit formats such as WebP and GIF show bands in the soft background. To export a clip:
+
+```sh
+ffmpeg -i OUT.mov -vf "fps=15,scale=1600:-2:out_color_matrix=bt709:out_range=tv,format=yuv420p10le" -c:v libsvtav1 -preset 4 -crf 22 \
+  -svtav1-params film-grain=8:film-grain-denoise=0 -color_primaries bt709 -color_trc iec61966-2-1 -colorspace bt709 -color_range tv clip.avif
+```
 
 The app icon is drawn in `assets/icon.svg`, with a bolder `icon-small.svg` for 16 and 32 pixels. After changing one, export
 the PNGs in `App/Assets.xcassets/AppIcon.appiconset` and `docs/media/icon.png` again.

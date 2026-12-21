@@ -8,7 +8,7 @@
   <a href="SECURITY.md">Privacy and security</a>
 </p>
 
-![Typing an idea and answering questions while the map grows](docs/media/grow.webp)
+![Typing an idea and answering questions while the map grows](docs/media/grow.avif)
 
 Type an idea. Thinktank maps the questions, options, limits and risks around it, and asks you one plain question at a
 time. You click answers, the map grows from each one, and a short brief sharpens beside it. When nothing is left open,
@@ -20,33 +20,33 @@ you get a build brief any AI can work from.
 
 Picking one thing often forces another. Orange means a choice needs a decision; red means two choices can't both hold.
 
-![A picked option that requires another decision](docs/media/dependency.webp)
+![A picked option that requires another decision](docs/media/dependency.avif)
 
 ### It argues with you
 
 **Roundtable** seats a skeptic and three specialists who debate your idea while you watch. Where they split, you get the
 question. If you have several AIs signed in, each seat can run on a different one.
 
-![Four seats debating an idea, ending in a question for you](docs/media/table.webp)
+![Four seats debating an idea, ending in a question for you](docs/media/table.avif)
 
 ### It ends in something you can use
 
 **Hand off to AI** writes a folder with a build prompt, the full brief, a web page and the idea file. Decisions become
 requirements, and anything still open is listed as a question to ask first.
 
-![Finishing an idea and packing the handoff](docs/media/finish.webp)
+![Finishing an idea and packing the handoff](docs/media/finish.avif)
 
 ### It shares only what you choose
 
 See the exact page before it goes out, and leave out the mock, sources or anything you set aside.
 
-![The Share window with a live preview](docs/media/share.webp)
+![The Share window with a live preview](docs/media/share.avif)
 
 ### It finds what's between ideas
 
 **Connections** looks for questions that join two of your ideas, then checks them for prior work and counterexamples.
 
-![Two ideas joined by a question](docs/media/links.webp)
+![Two ideas joined by a question](docs/media/links.avif)
 
 <sub>These were recorded in the app's offline demo mode with sample answers. Real answers take longer and vary by model.</sub>
 
