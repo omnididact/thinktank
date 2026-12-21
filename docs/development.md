@@ -52,7 +52,8 @@ With a seed, these set to `1` play a scene: `THINKTANK_DEMO_NEXT`, `_CHOOSE` (wi
 `_TERRITORY="a second idea"`. `THINKTANK_MOCK_SLOW=20` makes each turn that many seconds slower.
 
 `scripts/shots.sh OUT_DIR` takes a screenshot of each main screen, and `swift scripts/record.swift PID SECONDS OUT.mov`
-records one window. The pictures in `docs/media` come from mock mode.
+records one window. The pictures in `docs/media` come from mock mode. Export clips at
+1400 pixels or wider with `img2webp -sharp_yuv -lossy -q 88`; lower quality turns the soft background into blocks.
 
 The app icon is drawn in `assets/icon.svg`, with a bolder `icon-small.svg` for 16 and 32 pixels. After changing one, export
 the PNGs in `App/Assets.xcassets/AppIcon.appiconset` and `docs/media/icon.png` again.
@@ -70,26 +71,13 @@ Point at a specific tool with `THINKTANK_CLAUDE=/path/to/claude` (also `_CODEX`,
 
 ## Releasing
 
-Raise `MARKETING_VERSION` in `project.yml`, then push a tag such as `v0.1.0`. The release workflow runs the tests,
-builds the app for Apple silicon and Intel, and attaches a zip.
-
-## Experiments
-
-The design has three bets to test with real use:
-
-1. **Scouts vs one call.** Do parallel lens scouts produce more nodes you'd keep than one verbalized-sampling call?
-2. **Link precision.** Are the model's requires/excludes links right at least 70% of the time? Measured in the app
-   from your confirm and reject clicks (shown when you click what is left to resolve in the status line). Below 70%, links should become suggestions only.
-3. **Bridges.** Do template bridges rate higher than free "connect these" prompting?
-4. **Answer order.** Is the model's first-listed answer picked because it's right, or because it's first? Turn on
-   Think ▸ Shuffle Answer Order (Test): choices show in a fixed random order and each pick notes where it sat. The
-   Think menu then counts picks of the model's top choice against picks of whatever was shown first. If top-choice
-   picks stay well above chance and first-position picks don't, assuming the model's defaults is safe.
+Releases are built on a Mac; the project uses no GitHub Actions. Raise `MARKETING_VERSION` in `project.yml`, commit, run
+`swift test`, then:
 
 ```sh
-THINKTANK_EXPERIMENT=1 swift test --filter ExperimentTests/testRunAll
-# THINKTANK_EXP_MODEL, THINKTANK_EXP_EFFORT, THINKTANK_EXP_SEEDS="a|b|c", THINKTANK_OUT (default experiments-out/)
+xcodegen generate
+xcodebuild -project Thinktank.xcodeproj -scheme Thinktank -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build build
+ditto -c -k --keepParent build/Build/Products/Release/Thinktank.app Thinktank.zip
+git tag v0.1.0 && git push origin v0.1.0
+gh release create v0.1.0 Thinktank.zip --generate-notes
 ```
-
-It writes `results.json` (timing, cost, lexical distinctness), two blind rating sheets (`sheet-scouts.html`,
-`sheet-bridges.html`) and `key.json`. Rate before you open the key.
