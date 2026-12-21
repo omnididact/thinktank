@@ -35,7 +35,7 @@ protocol Thinking {
 final class ClaudeCLI: Thinking {
     /// Read, Grep and Glob are left out on purpose: Claude Code already allows them inside the attached folders (--add-dir),
     /// and listing them here would let a web page or a shared idea steer the model into reading any file on this Mac.
-    static let tools = "Skill WebSearch WebFetch"
+    static let tools = "WebSearch WebFetch"
     /// Named outright, because the person's own Claude settings may allow them.
     static let denied = "Bash Edit Write NotebookEdit"
 
@@ -50,6 +50,10 @@ final class ClaudeCLI: Thinking {
                  "--permission-mode", "dontAsk"]
         if r.deep { a += ["--agents", Prompt.agents(model: r.model)] }
         a += ["--allowedTools", r.deep ? tools + " Agent" : tools, "--disallowedTools", denied]
+        // Only what a turn uses. The person's own skills and connected services (mail, calendars…) stay out of it: they
+        // made each turn several times larger, and an idea has no business near them.
+        a += ["--tools", (tools + (r.deep ? " Agent" : "") + (r.dirs.isEmpty ? "" : " Read Grep Glob")).replacingOccurrences(of: " ", with: ","),
+              "--disable-slash-commands", "--strict-mcp-config"]
         for d in r.dirs { a += ["--add-dir", d] }
         if let s = r.resume { a += ["--resume", s] }
         return a

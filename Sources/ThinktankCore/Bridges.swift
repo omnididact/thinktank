@@ -135,6 +135,7 @@ enum BridgePrompt {
     counterexample where it fails. status: has_prior_art if it already exists, survived_probe if you looked for a \
     counterexample and the best you found does not sink it, otherwise hypothesis. Always fill why_it_might_be_wrong.
     5. Do not rate novelty or praise the bridge. Prefer fewer grounded bridges over more clever ones.
+    6. Each why is one sentence, at most 20 words. Voice: \(Prompt.voice)
     """
 
     static let freeSystem = """

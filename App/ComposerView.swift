@@ -78,7 +78,7 @@ struct ComposerView: View {
                 .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
                 .help("Quick: one call. "
                       + (thinker.provider.hasScouts ? "Deep: parallel scouts research each lens. " : "")
-                      + "Roundtable: several thinkers work it independently, a chair weighs them, and you decide where they split. "
+                      + "Roundtable: several thinkers argue it out in turn, a chair weighs them, and you decide where they split. "
                       + "Applies to the next message only.")
                 Spacer()
                 Button { send(target) } label: { Label(isAnswer(target) ? "Answer" : "Think", systemImage: "arrow.up").labelStyle(.iconOnly).font(.tt(Theme.body, .bold)) }
@@ -208,11 +208,11 @@ struct ComposerView: View {
                 }
                 .padding(.leading, 2).padding(.trailing, Theme.s).frame(height: 20)
                 .background(Capsule().fill(Theme.fill))
-                .help("\(s.role): \(Roundtable.brief(s.role)) Played by \(m?.name ?? Provider.parse(s.model).slug). Click to recast.")
+                .help("\(s.isOpen ? "Picked for your idea when you send." : "\(s.role): \(s.brief.isEmpty ? Roundtable.brief(s.role) : s.brief)") Played by \(m?.name ?? Provider.parse(s.model).slug). Click to recast.")
             } }
             Text("\(calls) call\(calls == 1 ? "" : "s") a round").foregroundStyle(.secondary).fixedSize()
             Button { thinker.resetSeats() } label: { Label("Reset the seats", systemImage: "arrow.counterclockwise").labelStyle(.iconOnly) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).help("Reset the seats to the providers ready now")
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Reset the models and pick new specialists next time")
             Menu { TableSettings() } label: { Label("Roundtable settings", systemImage: "gearshape").labelStyle(.iconOnly) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Roundtable settings")
         }
@@ -264,8 +264,8 @@ struct ComposerView: View {
 struct TableSettings: View {
     @EnvironmentObject var thinker: Thinker
     var body: some View {
-        Toggle("Crosstalk: seats answer each other", isOn: $thinker.crosstalk)
-        Picker("Seats", selection: $thinker.seatCount) { ForEach(2...6, id: \.self) { Text("\($0)").tag($0) } }
+        Toggle("Second lap: seats answer again", isOn: $thinker.crosstalk)
+        Picker("Seats", selection: $thinker.seatCount) { ForEach(1...6, id: \.self) { Text("\($0)").tag($0) } }
         Picker("Rounds before handing back", selection: $thinker.tableRounds) { ForEach(1...3, id: \.self) { Text("\($0)").tag($0) } }
         Toggle("Free models only", isOn: $thinker.freeOnly)
         Divider()

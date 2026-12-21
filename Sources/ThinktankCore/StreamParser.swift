@@ -119,7 +119,6 @@ enum StreamParser {
 
     static func describe(tool: String, input: [String: Any]) -> String {
         switch tool {
-        case "Skill": return "Running skill: \(input["skill"] as? String ?? "think")"
         case "WebSearch": return "Searching: \(input["query"] as? String ?? "the web")"
         case "WebFetch":
             let host = (input["url"] as? String).flatMap { URL(string: $0)?.host }

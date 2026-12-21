@@ -74,21 +74,22 @@ Everything the app does, in one place. New here? Start with the [README](../READ
   choose the visual mock, sources, set-aside nodes, the table conversation and links to your other ideas. Every export ends with the idea being
   packed, sealed and delivered as a receipt with Open and Show in Finder. See [product.md](product.md).
 - **Roundtable** (third option beside Quick and Deep): a table of characters argues the idea out while you watch,
-  then hands back where they split. A Skeptic (Vera) always sits; the other seats are the specialties this idea calls
-  for (a software idea gets a UI designer, a UX researcher…), each with a name and a way of talking that stay the same
+  then hands back where they split. Before it first meets, one short call picks the specialists this idea needs (a
+  bakery gets a baker, not a developer). One seat is a generalist in the field; each extra seat makes them all narrower.
+  The first always argues against the idea. Rename any of them. Each has a name and a way of talking that stay the same
   every round. With several providers signed in each seat runs on its own model (a mixed table); otherwise one model
-  plays them all. A round has two beats: openings (each seat alone, so they don't just echo each other), then
-  crosstalk (each answers someone by name: pushes back, builds on it, or gives in). The **Table** tab shows it live as
-  it's typed (Codex seats arrive whole, since Codex doesn't stream). What you say with Roundtable picked joins the
+  plays them all. They speak one at a time, and each hears everything said before it: it pushes back, builds on it or
+  gives in, by name. After one lap they go around again (turn off **Second lap** in Settings to stop there). The
+  **Table** tab shows it live as it's typed (Codex seats arrive whole, since Codex doesn't stream). What you say with Roundtable picked joins the
   conversation, and the seats answer you. Splits become questions whose choices are the seats' positions; agreed
-  answers arrive for you to review. A mixed table costs two calls per seat plus the chair each round.
+  answers arrive for you to review. A mixed table costs two calls per seat plus the chair each round, and one more the first time to pick who sits.
 - **Point it at existing work**: the paperclip attaches a project folder or file. Its layout and key files (README,
   manifests) are sent to your AI as text each turn, so nodes fit what already exists. Attached paths never leave in
   a shared idea file.
 - **While you wait**: a slow turn (free models can take a minute) shows how long that model usually takes, learned from
   your past turns, and a quick question about the idea. Answers go into the next step as your own words.
 - **Settings** (⌘, or the gear): Free models only (every call through opencode's and OpenRouter's free models; not
-  local ones), and the roundtable's crosstalk, seats and rounds.
+  local ones), and the roundtable's second lap, seats and rounds.
 - **Private by default**: ideas stay on your Mac; the only thing that leaves is what a turn sends to the AI you
   picked; sharing is always a file you send yourself. Community features are planned and off unless you turn them
   on: [product.md](product.md).

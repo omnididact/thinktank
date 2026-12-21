@@ -66,7 +66,7 @@ final class Thinker: ObservableObject {
     /// Who sits at the roundtable. Filled from the ready providers once they're scanned; the person can recast any seat.
     @Published var seats: [Seat] = []
     private var tableRound = 0
-    private var seatsCast = false   // the person recast a seat: scans stop re-seating the table
+    private var seatsCast = false   // the person gave a seat another model: scans leave the models alone
     @Published var autoThink: Bool { didSet { defaults.set(autoThink, forKey: "autoThink") } }
     /// Answer-order test: show choices in a fixed random order and note where each pick sat.
     @Published var shuffleChoices: Bool { didSet { defaults.set(shuffleChoices, forKey: "shuffleChoices") } }
@@ -139,14 +139,30 @@ final class Thinker: ObservableObject {
         refreshSeats()
     }
 
-    /// Seats follow the ready providers and this idea's angles, until the person recasts one.
+    /// Models follow the ready providers until the person picks one. Specialists stay the ones picked for this idea; seats
+    /// nobody was picked for yet are open until the table meets.
     func refreshSeats() {
-        guard !seatsCast else { return }
-        seats = Roundtable.defaultSeats(current: model, ready: readyProviders, roles: Roundtable.cast(for: idea?.lenses ?? [], count: seatCount),
-                                        free: freeOnly ? freeModels : [])
+        let cast = idea?.cast ?? []
+        let who = cast.count == seatCount ? cast : seats.count == seatCount ? seats.map { CastRole(role: $0.role, brief: $0.brief) }
+            : (0..<seatCount).map { CastRole(role: Seat.open($0)) }
+        var fresh = Roundtable.defaultSeats(current: model, ready: readyProviders, roles: who.map(\.role), free: freeOnly ? freeModels : [])
+        for i in fresh.indices {
+            fresh[i].brief = who[i].brief
+            if seatsCast, seats.count == fresh.count { fresh[i].model = seats[i].model; fresh[i].effort = seats[i].effort }
+        }
+        seats = fresh
     }
 
-    func resetSeats() { seatsCast = false; refreshSeats() }
+    /// A fresh table: default models, and new specialists picked next time it meets.
+    func resetSeats() { seatsCast = false; idea?.cast = []; seats = []; refreshSeats() }
+
+    /// Another idea is on screen: its own specialists sit, on the models the person chose.
+    private func reseat() {
+        for i in seats.indices { seats[i].role = Seat.open(i); seats[i].brief = "" }
+        refreshSeats()
+    }
+
+    private func keepCast() { idea?.cast = seats.contains(where: \.isOpen) ? [] : seats.map { CastRole(role: $0.role, brief: $0.brief) } }
 
     // MARK: Waiting
 
@@ -168,7 +184,7 @@ final class Thinker: ObservableObject {
 
     // MARK: Settings
 
-    /// Seats answer each other by name after their openings. Off: one call per seat, as before crosstalk.
+    /// A second lap: seats answer again once everyone has spoken. Off: one call per seat.
     @Published var crosstalk: Bool = true { didSet { defaults.set(crosstalk, forKey: "crosstalk") } }
     /// How many sit at the table, the Skeptic included.
     @Published var seatCount: Int = 4 { didSet { defaults.set(seatCount, forKey: "seatCount"); resetSeats() } }
@@ -183,7 +199,7 @@ final class Thinker: ObservableObject {
             } else if !freeOnly, let before = defaults.string(forKey: "modelBeforeFree") {
                 defaults.removeObject(forKey: "modelBeforeFree"); model = before
             }
-            resetSeats()
+            seatsCast = false; refreshSeats()
         }
     }
     /// The free models available now, best first.
@@ -197,11 +213,12 @@ final class Thinker: ObservableObject {
         }
     }
 
-    /// Give a seat a different specialty (it keeps its model); the table stops re-seating itself.
+    /// Give a seat a different specialty (it keeps its model).
     func rename(_ role: String, to new: String) {
         let t = new.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, let i = seats.firstIndex(where: { $0.role == role }), !seats.contains(where: { $0.role == t }) else { return }
-        seats[i].role = t; seatsCast = true
+        seats[i].role = t; seats[i].brief = ""
+        keepCast(); persist()
     }
 
     /// The package being delivered right now, if any.
@@ -257,7 +274,7 @@ final class Thinker: ObservableObject {
         autoThink = defaults.object(forKey: "autoThink") as? Bool ?? true
         shuffleChoices = defaults.bool(forKey: "shuffleChoices")
         crosstalk = defaults.object(forKey: "crosstalk") as? Bool ?? true
-        seatCount = min(6, max(2, defaults.object(forKey: "seatCount") as? Int ?? 4))
+        seatCount = min(6, max(1, defaults.object(forKey: "seatCount") as? Int ?? 4))
         tableRounds = min(3, max(1, defaults.object(forKey: "tableRounds") as? Int ?? Roundtable.maxRounds))
         freeOnly = defaults.bool(forKey: "freeOnly")
         ideas = store.list()
@@ -391,7 +408,7 @@ final class Thinker: ObservableObject {
         error = nil; scouts = []; resetProgress()
         isThinking = true; isBackground = background
         step(background ? "Updating from your choices…"
-             : table ? (Roundtable.isSolo(seats) ? "The roundtable is meeting in \(provider.name)…" : "\(seats.count) seats thinking independently…")
+             : table ? (Roundtable.isSolo(seats) ? "The roundtable is meeting in \(provider.name)…" : "\(seats.count) seats taking turns…")
              : "Asking \(provider.name)…")
         if table { seatScouts(seats0) }
         timingKey = background ? nil : (table ? "table:" : "") + model
@@ -415,6 +432,17 @@ final class Thinker: ObservableObject {
                 await s.scanProviders()
                 guard s.runID == id else { return }
                 seats = s.seats; s.seatScouts(seats)
+                s.step("The roundtable is meeting…")
+            }
+            if table, let s = self, seats.contains(where: \.isOpen) {
+                s.step("Picking the right people for this…")
+                do {
+                    seats = try await Roundtable.fill(seats, digest: "IDEA: \(said.map { "\(topic)\n\($0)" } ?? topic)\n\n\(current.digest())",
+                                                      lenses: current.lenses, base: req, runner: s.runner)
+                } catch { s.finishFailed(nil, run: id); return }
+                guard s.runID == id else { return }
+                s.seats = seats; s.keepCast(); s.seatScouts(seats)
+                s.step("The roundtable is meeting…")
             }
             while true {
                 attempt += 1
@@ -448,7 +476,7 @@ final class Thinker: ObservableObject {
     }
 
     private func seatScouts(_ seats: [Seat]) {
-        scouts = Roundtable.isSolo(seats) ? [] : seats.map { s in Scout(id: s.role, lens: s.role, status: "Waiting", model: s.model) }
+        scouts = Roundtable.isSolo(seats) || seats.contains(where: \.isOpen) ? [] : seats.map { s in Scout(id: s.role, lens: s.role, status: "Waiting", model: s.model) }
     }
 
     private func seatStatus(_ role: String, _ status: String, _ done: Bool, _ proposed: TurnResult?, seats: [Seat]) {
@@ -537,7 +565,7 @@ final class Thinker: ObservableObject {
                 step("Writing the map…")
             } else {
                 if index == draftIndex { draftIndex = nil }
-                if let t = tool, ["Skill", "WebSearch", "WebFetch"].contains(t) { step(StreamParser.describe(tool: t, input: [:])) }
+                if let t = tool, ["WebSearch", "WebFetch"].contains(t) { step(StreamParser.describe(tool: t, input: [:])) }
             }
         case .inputDelta(let index, let chunk):
             guard index == draftIndex else { return }
@@ -744,13 +772,13 @@ final class Thinker: ObservableObject {
 
     // MARK: Ideas
 
-    func newIdea() { stop(); searching = false; commanding = false; undoManager?.removeAllActions(); followUpID = nil; idea = nil; selected = nil; error = nil; expanded = [:]; skipped = []; mode = .idea; lenses = Prompt.defaultLenses }
+    func newIdea() { stop(); searching = false; commanding = false; undoManager?.removeAllActions(); followUpID = nil; idea = nil; selected = nil; error = nil; expanded = [:]; skipped = []; mode = .idea; lenses = Prompt.defaultLenses; reseat() }
 
     func open(_ id: UUID) {
         guard let found = ideas.first(where: { $0.id == id }) else { return }
         stop(); undoManager?.removeAllActions(); followUpID = nil; idea = found; selected = nil; error = nil; expanded = [:]; skipped = []; mode = .idea
         lenses = found.lenses.isEmpty ? Prompt.defaultLenses : found.lenses
-        refreshSeats()
+        reseat()
         relayout()
     }
 
@@ -785,7 +813,7 @@ final class Thinker: ObservableObject {
         guard chosen.count >= 2 else { return }
         stop(); undoManager?.removeAllActions()
         idea = Idea.combine(chosen); selected = nil; error = nil; expanded = [:]; skipped = []; mode = .idea
-        lenses = Prompt.defaultLenses
+        lenses = Prompt.defaultLenses; reseat()
         persist(); relayout()
         let names = chosen.map { "“\($0.title)”" }.joined(separator: ", ")
         run(.steer("I combined these ideas into one map: \(names). Their branches carry ids starting i1-, i2- and so on. "
@@ -846,7 +874,7 @@ final class Thinker: ObservableObject {
         var new = Idea(title: String(bridge.question.prefix(80)))
         new.origin = bridge.question
         territory.bridges[i].spunOut = new.id; saveTerritory()
-        idea = new; selected = nil; expanded = [:]; mode = .idea
+        idea = new; selected = nil; expanded = [:]; mode = .idea; reseat()
         let from = bridge.sources.map { "\($0.title)" }.joined(separator: "; ")
         run(.seed("\(bridge.question)\nIt connects: \(from).\nWhy it might work: \(bridge.whyItMightWork)\nWhy it might be wrong: \(bridge.whyItMightBeWrong)"))
     }

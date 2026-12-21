@@ -16,13 +16,13 @@ The app isn't sandboxed, because it has to start the AI tools you installed. It 
 
 | AI | Limits |
 |---|---|
-| Claude | Web search, web pages and your Claude skills. It can read files only in folders you attach. Shell commands and file edits are blocked. |
+| Claude | Web search and web pages. Your Claude skills and connected services (mail, calendars and so on) are left out. It can read files only in folders you attach. Shell commands and file edits are blocked. |
 | Codex | Read-only sandbox: it can't change files, but it could read them. |
 | opencode | All tools off. |
 | Gemini | The Gemini CLI's own defaults for non-interactive use. Thinktank adds no limits of its own. |
 | Ollama, LM Studio | No tools. |
 
-Your own settings, hooks and plugins for Claude Code still load, and can allow more than Thinktank does.
+Your own Claude Code settings and hooks still load.
 
 Pages and mocks written by an AI are shown and exported with scripts and network loading blocked. Opening someone else's
 idea file never attaches files from your Mac.

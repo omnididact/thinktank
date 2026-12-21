@@ -68,7 +68,7 @@ struct TableTranscript: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.m) {
                     if messages.isEmpty && !thinker.tableLive {
-                        Text("Pick Roundtable under the text box and send. The table talks it through here as it happens: first everyone's opening, then they answer each other, then the chair hands it back to you.")
+                        Text("Pick Roundtable under the text box and send. The table talks it through here as it happens: one speaks at a time and answers the others, then the chair hands it back to you.")
                             .font(.tt(Theme.small)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(rounds, id: \.self) { r in
@@ -80,9 +80,9 @@ struct TableTranscript: View {
                     if thinker.tableLive {
                         // Seats still thinking before their first word.
                         ForEach(thinker.scouts.filter { s in
-                            // Dots until its first word: before the opening, and again before its reply.
+                            // Dots until its first word, only for whoever has the floor.
                             let said = thinker.liveTable.filter { $0.role == s.lens }.count
-                            return !s.done && s.model != nil && !speaking.contains(s.lens) && (said == 0 || (said == 1 && s.status.hasPrefix("Replying")))
+                            return !s.done && s.status != "Waiting" && s.model != nil && !speaking.contains(s.lens) && (said == 0 || (said == 1 && s.status.hasPrefix("Replying")))
                         }) { s in
                             Waiting(role: s.lens, model: s.model ?? "", name: cast[s.lens]?.name ?? s.lens)
                         }

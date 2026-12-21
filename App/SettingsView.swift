@@ -22,12 +22,12 @@ struct SettingsView: View {
             }
 
             group("Roundtable") {
-                row("Crosstalk", "After their openings, seats answer each other by name. Off: one call per seat.") {
-                    Toggle("Crosstalk", isOn: $thinker.crosstalk).labelsHidden()
+                row("Second lap", "Seats answer again once everyone has spoken. Off: one call per seat.") {
+                    Toggle("Second lap", isOn: $thinker.crosstalk).labelsHidden()
                 }
                 divider
-                row("Seats", "The Skeptic always sits. Rename a seat's specialty from its menu under the text box.") {
-                    Pills(values: Array(2...6), selection: $thinker.seatCount)
+                row("Seats", "One is a generalist in your idea's field. More seats, narrower specialists.") {
+                    Pills(values: Array(1...6), selection: $thinker.seatCount)
                 }
                 divider
                 row("Rounds on its own", "How many rounds the table may take before it hands back to you.") {

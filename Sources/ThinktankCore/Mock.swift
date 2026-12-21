@@ -4,7 +4,7 @@ import Foundation
 /// and bridges, without spending subscription usage.
 struct MockThinker: Thinking {
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
-        onEvent(.status("Running skill: think"))
+        onEvent(.status("Reading the idea…"))
         if request.deep {
             let lenses = request.prompt.components(separatedBy: "LENSES: ").last?.components(separatedBy: ", ") ?? ["Skeptic", "Analogy"]
             for (i, l) in lenses.prefix(4).enumerated() { onEvent(.scoutStarted(id: "s\(i)", lens: l.trimmingCharacters(in: .whitespacesAndNewlines))) }
@@ -20,6 +20,10 @@ struct MockThinker: Thinking {
             try await Task.sleep(nanoseconds: UInt64(slow * 1_000_000_000))
         }
 
+        if request.system == Roundtable.castSystem {
+            let picked = Self.table.map { ["role": $0.role, "brief": $0.brief] }
+            return ResultInfo(sessionID: nil, isError: false, text: "", structured: try JSONSerialization.data(withJSONObject: ["seats": picked]), cost: 0)
+        }
         if request.system == Roundtable.replySystem { return try await Self.reply(request, onEvent: onEvent) }
         let data: Data
         if request.system == BridgePrompt.system || request.system == BridgePrompt.freeSystem {
@@ -55,7 +59,7 @@ struct MockThinker: Thinking {
             }
             if request.prompt.contains("ACTION: update") { nodes = Array(nodes.prefix(2)) }
             if request.prompt.contains("ROUNDTABLE SEAT"), let role = Self.speaker(request.prompt)?.role {   // each seat brings its own two
-                let at = (["Skeptic", "User advocate", "Builder", "Wildcard"].firstIndex(of: role) ?? 0) * 2 % 6
+                let at = (Self.table.firstIndex { $0.role == role } ?? 0) * 2 % 6
                 nodes = Array(nodes[at..<(at + 2)])
             }
             let why = kitchen ? ["Hands-free only works if it can hear you over the fan.", "Always listening and never recording can't both hold.", "Recipes by voice need step memory."]
@@ -92,16 +96,13 @@ struct MockThinker: Thinking {
                 + String(decoding: try JSONSerialization.data(withJSONObject: rest), as: UTF8.self).dropFirst()
             // The table talks first: a seat's opening line, or a solo cast's whole conversation.
             if let speaker = Self.speaker(request.prompt), request.prompt.contains("ROUNDTABLE SEAT") {
-                text = "{\"says\":" + Self.json(Self.lines[speaker.role] ?? "As the \(speaker.role), I'd test this with three real users before anything else.") + "," + text.dropFirst()
+                let line = Self.line(Self.opening, speaker.role) ?? ("", "As the \(speaker.role), I'd test this with three real users first.")
+                text = "{\"to\":" + Self.json(line.to) + ",\"says\":" + Self.json(line.says) + "," + text.dropFirst()
             } else if request.prompt.contains("ROUNDTABLE (one model") {
-                let talk: [[String: String]] = [
-                    ["seat": "Skeptic", "to": "", "says": "Before we gush: who actually asked for slash commands? I've seen palettes nobody opens."],
-                    ["seat": "User advocate", "to": "Vera", "says": "Support agents did. They paste the same five replies all day, Vera."],
-                    ["seat": "Builder", "to": "Sam", "says": "Then ship five saved replies behind a slash. One afternoon, no palette."],
-                    ["seat": "Wildcard", "to": "", "says": "Think of a bartender's speed rail: the five bottles you grab without looking."],
-                    ["seat": "Skeptic", "to": "Bo", "says": "If it's five, it's a menu, not a command language. I'm not convinced."],
-                    ["seat": "User advocate", "to": "you", "says": "Who's typing in this thing most days? That decides it."],
-                ]
+                let talk = (Self.opening + Self.replies).enumerated().map { i, _ -> [String: String] in
+                    let role = Self.table[i % 4].role, line = Self.line(i < 4 ? Self.opening : Self.replies, role)!
+                    return ["seat": role, "to": line.to, "says": line.says]
+                }
                 text = "{\"table\":" + String(decoding: try JSONSerialization.data(withJSONObject: talk), as: UTF8.self) + "," + text.dropFirst()
             }
             try await Self.stream(text, onEvent: onEvent)
@@ -139,12 +140,32 @@ struct MockThinker: Thinking {
 
     // MARK: Roundtable
 
-    static let lines = [
-        "Skeptic": "Before we gush: who actually asked for slash commands? I've watched teams build palettes nobody opens.",
-        "User advocate": "Support agents did. They paste the same five replies all day and they'd kiss whoever saves them the clicks.",
-        "Builder": "Cheapest version that works: five saved replies behind a slash. One afternoon, no fuzzy search, no palette.",
-        "Wildcard": "It's a bartender's speed rail: the five bottles you grab without looking. Nobody wants the whole back bar.",
+    /// The demo's specialists, and what each says on each lap: who it answers (a seat number, -1 the table, -2 you), then
+    /// the line. "@0" is the name of the first seat's character.
+    static let table = [
+        CastRole(role: "Support team lead", brief: "You know which tools agents drop after a week."),
+        CastRole(role: "Chat UX designer", brief: "You know how little room a message box has before people stop reading."),
+        CastRole(role: "Messaging engineer", brief: "You know what breaks when a draft meets a bad connection."),
+        CastRole(role: "Accessibility tester", brief: "You know what a keyboard-only user hits first."),
     ]
+    static let opening: [(Int, String)] = [
+        (-1, "My agents had a slash palette once. Nobody opened it after week one."),
+        (0, "Because it hid, @0. Show the five replies they paste all day, right above the box."),
+        (1, "Five fits, @1. They cache offline too, so a reply still sends on train wifi."),
+        (2, "Then make each one a single key, @2. Tabbing through five chips is slower than typing."),
+    ]
+    static let replies: [(Int, String)] = [
+        (2, "Offline I'll take, @2. But five becomes fifty by spring. I still say no palette."),
+        (0, "So cap it, @0. Five slots, no scroll, no search."),
+        (1, "A hard cap makes it an afternoon's work, @1. I'm in."),
+        (-2, "What do you type fifty times a day? Put that on key one."),
+    ]
+    static func line(_ lap: [(Int, String)], _ role: String) -> (to: String, says: String)? {
+        guard let i = table.firstIndex(where: { $0.role == role }) else { return nil }
+        let cast = Roundtable.personas(table.map(\.role)), names = table.map { cast[$0.role]!.name }
+        let says = names.indices.reduce(lap[i].1) { $0.replacingOccurrences(of: "@\($1)", with: names[$1]) }
+        return (lap[i].0 == -1 ? "" : lap[i].0 == -2 ? "you" : names[lap[i].0], says)
+    }
 
     static func speaker(_ prompt: String) -> (name: String, role: String)? {
         guard let m = prompt.range(of: #"You are [A-Z][a-z]+, the [^.]+\."#, options: .regularExpression) else { return nil }
@@ -168,14 +189,8 @@ struct MockThinker: Thinking {
     }
 
     static func reply(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
-        let me = speaker(request.prompt)?.role ?? ""
-        let say: [String: [String: String]] = [
-            "Skeptic": ["to": "Bo", "says": "Bo, an afternoon is how every palette starts. Then it's a quarter. I still say no."],
-            "User advocate": ["to": "Vera", "says": "Vera, nobody's asking for a language. Five replies. That's the whole wish."],
-            "Builder": ["to": "Juno", "says": "Juno's speed rail is the spec. Five slots, user-filled, done."],
-            "Wildcard": ["to": "you", "says": "What do you reach for fifty times a day? Put exactly that on the rail."],
-        ]
-        let text = String(decoding: try JSONSerialization.data(withJSONObject: ["replies": [say[me] ?? ["to": "", "says": "Agreed, mostly."]]]), as: UTF8.self)
+        let line = line(replies, speaker(request.prompt)?.role ?? "") ?? ("", "Agreed, mostly.")
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: ["replies": [["to": line.to, "says": line.says]]]), as: UTF8.self)
         try await Task.sleep(nanoseconds: 300_000_000)
         try await stream(text, onEvent: onEvent)
         return ResultInfo(sessionID: nil, isError: false, text: "", structured: Data(text.utf8), cost: 0)

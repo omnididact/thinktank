@@ -246,7 +246,8 @@ struct TurnResult: Codable, Equatable {
     var settle: [Settle] = []
     var relabel: [Relabel] = []
     var table: [SeatSays] = []   // a solo roundtable's conversation: what each seat said
-    var says = ""                // a roundtable seat's opening line
+    var says = ""                // a roundtable seat's line, and who it answers
+    var to = ""
     var links: [NewLink]
     var lenses: [String]
     var card: Card
@@ -262,6 +263,7 @@ struct TurnResult: Codable, Equatable {
         relabel = try c.decodeIfPresent([Relabel].self, forKey: .relabel) ?? []
         table = try c.decodeIfPresent([SeatSays].self, forKey: .table) ?? []
         says = try c.decodeIfPresent(String.self, forKey: .says) ?? ""
+        to = try c.decodeIfPresent(String.self, forKey: .to) ?? ""
         links = try c.decodeIfPresent([NewLink].self, forKey: .links) ?? []
         lenses = try c.decodeIfPresent([String].self, forKey: .lenses) ?? []
         card = try c.decode(Card.self, forKey: .card)
@@ -286,6 +288,7 @@ struct Idea: Identifiable, Codable, Equatable {
     var reopened: Set<String> = []   // complete branches the person reopened; they seal again once complete after a change
     var versions: [Version] = []     // each time the whole idea was complete, what it settled into
     var table: [TableMessage] = []   // what the roundtable said, round by round
+    var cast: [CastRole] = []        // the specialists picked for this idea, in seat order
     var context: [String] = []       // project folders or files the person pointed it at (local paths; never shared)
 
     init(title: String) { self.title = title }
@@ -309,12 +312,16 @@ struct Idea: Identifiable, Codable, Equatable {
         reopened = try c.decodeIfPresent(Set<String>.self, forKey: .reopened) ?? []
         versions = try c.decodeIfPresent([Version].self, forKey: .versions) ?? []
         table = try c.decodeIfPresent([TableMessage].self, forKey: .table) ?? []
+        cast = try c.decodeIfPresent([CastRole].self, forKey: .cast) ?? []
         context = try c.decodeIfPresent([String].self, forKey: .context) ?? []
     }
 
     /// A copy safe to hand to someone else: no local paths, no session.
     var shareable: Idea { var i = self; i.context = []; i.sessionID = nil; return i }
 }
+
+/// A specialist at the roundtable: the job title, and what they know that matters for this idea.
+struct CastRole: Codable, Equatable { var role: String; var brief: String = "" }
 
 /// One line of the roundtable's conversation: a seat making its case, or the chair's verdict.
 struct TableMessage: Codable, Equatable, Identifiable {

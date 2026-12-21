@@ -24,8 +24,8 @@ Picking one thing often forces another. Orange means a choice needs a decision; 
 
 ### It argues with you
 
-**Roundtable** seats a skeptic and three specialists who debate your idea while you watch. Where they split, you get the
-question. If you have several AIs signed in, each seat can run on a different one.
+**Roundtable** picks the specialists your idea needs, and they debate it one at a time while you watch. One always argues
+against it. Where they split, you get the question. If you have several AIs signed in, each seat can run on a different one.
 
 ![Four seats debating an idea, ending in a question for you](docs/media/table.avif)
 
