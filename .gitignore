@@ -1,0 +1,9 @@
+.build/
+build/
+DerivedData/
+*.xcodeproj
+.DS_Store
+.swiftpm/
+experiments-out/
+App/Info.plist
+.relay/

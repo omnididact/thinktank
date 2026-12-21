@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<title>Thinktank</title>
+<!-- Colors follow App/Theme.swift: dark surface with the aurora, accent-blue idea, green and filled for decided, hollow for open. -->
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262a35"/><stop offset="1" stop-color="#0e0f13"/></linearGradient>
+<radialGradient id="cool" cx=".88" cy=".12" r=".85"><stop offset="0" stop-color="#3a62d8" stop-opacity=".75"/><stop offset="1" stop-color="#3a62d8" stop-opacity="0"/></radialGradient>
+<radialGradient id="ember" cx=".1" cy=".95" r=".7"><stop offset="0" stop-color="#d97757" stop-opacity=".36"/><stop offset="1" stop-color="#d97757" stop-opacity="0"/></radialGradient>
+<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".4" stop-color="#fff" stop-opacity=".12"/><stop offset="1" stop-color="#fff" stop-opacity=".16"/></linearGradient>
+<linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#cfd6e6"/></linearGradient>
+<linearGradient id="idea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6db0ff"/><stop offset="1" stop-color="#0a6cff"/></linearGradient>
+<linearGradient id="done" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7be8a0"/><stop offset="1" stop-color="#3dbb68"/></linearGradient>
+<filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="40"/></filter>
+<filter id="tile" x="-10%" y="-10%" width="120%" height="124%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity=".3"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)" filter="url(#tile)"/>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#cool)"/>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ember)"/>
+<circle cx="470" cy="536" r="156" fill="#0a6cff" opacity=".75" filter="url(#glow)"/>
+<g fill="none" stroke="#e4e9f5" stroke-width="60">
+<path d="M470 536Q421 395 300 308"/>
+<path d="M470 536Q509 665 616 748"/>
+<path d="M470 536Q638 474 738 326"/>
+</g>
+<circle cx="300" cy="308" r="66" fill="#1a1d27" stroke="url(#ink)" stroke-width="60"/>
+<circle cx="616" cy="748" r="66" fill="#1a1d27" stroke="url(#ink)" stroke-width="60"/>
+<circle cx="738" cy="326" r="122" fill="#3dbb68" opacity=".5" filter="url(#glow)"/>
+<circle cx="738" cy="326" r="122" fill="url(#done)"/>
+<circle cx="470" cy="536" r="136" fill="url(#idea)"/>
+<rect x="102" y="102" width="820" height="820" rx="184" fill="none" stroke="url(#edge)" stroke-width="4"/>
+</svg>

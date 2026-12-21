@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Thinktank: turn a rough idea into clear decisions</title>
+<meta name="description" content="A free, open source Mac app that maps your idea, asks one plain question at a time and writes a brief any AI can build from.">
+<meta property="og:title" content="Thinktank">
+<meta property="og:description" content="Turn a rough idea into clear decisions, then hand it to an AI to build.">
+<meta property="og:image" content="https://omnididact.github.io/thinktank/media/icon.png">
+<link rel="icon" href="media/icon.png">
+<style>
+:root{color-scheme:dark;--bg:#0d0f13;--text:#eef0f4;--soft:#a5abb8;--line:#272b35;--accent:#4a7dff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main,footer{max-width:1100px;margin:0 auto;padding:0 24px}
+header{padding:72px 0 40px;max-width:680px}
+header img{border-radius:18px;display:block}
+h1{font-size:clamp(36px,6vw,60px);line-height:1.05;letter-spacing:-.03em;margin:24px 0 16px;text-wrap:balance}
+h2{font-size:28px;line-height:1.2;letter-spacing:-.02em;margin:0 0 8px;text-wrap:balance}
+p{margin:0;color:var(--soft);max-width:60ch}
+a{color:#8fb0ff} a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.go{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin-top:28px}
+.button{background:#2f63e6;color:#fff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:12px} .button:hover{background:#2857d0}
+picture{display:block} main section img,.hero img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:14px}
+section{padding:72px 0 0} section>p{margin-bottom:24px}
+ul{color:var(--soft);padding-left:20px;margin:16px 0 0;max-width:64ch} li{margin:8px 0}
+footer{margin-top:80px;padding-top:24px;padding-bottom:48px;border-top:1px solid var(--line);color:var(--soft);font-size:15px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<img src="media/icon.png" width="80" height="80" alt="">
+<h1>Turn a rough idea into clear decisions</h1>
+<p>Thinktank maps your idea, asks one plain question at a time, and writes a brief any AI can build from. It's a free, open source Mac app that runs on the AI you already have.</p>
+<div class="go"><a class="button" href="https://github.com/omnididact/thinktank/releases/latest">Download for Mac</a><a href="https://github.com/omnididact/thinktank">View the source</a></div>
+</header>
+<div class="hero"><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/map.webp"><img src="media/grow.webp" width="1100" height="697" alt="Answering questions while the map of an idea grows"></picture></div>
+<section><h2>See what your choices cause</h2><p>Pick one thing and Thinktank shows what it now requires, and what it rules out.</p><img src="media/dependency.webp" width="1600" height="1014" loading="lazy" alt="A picked option that requires another decision"></section>
+<section><h2>Let them argue it out</h2><p>A skeptic and three specialists debate your idea. Where they split, you get the question.</p><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/table-still.webp"><img src="media/table.webp" width="1100" height="697" loading="lazy" alt="Four seats debating an idea"></picture></section>
+<section><h2>Leave with a build brief</h2><p>Decisions become requirements. Open points become questions for the AI to ask first.</p><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/complete.webp"><img src="media/finish.webp" width="1100" height="697" loading="lazy" alt="Finishing an idea and packing the handoff"></picture></section>
+<section><h2>Share only what you choose</h2><p>Preview the exact page, and leave out sources, the mock or anything you set aside.</p><img src="media/share.webp" width="1600" height="1013" loading="lazy" alt="The Share window with a live preview"></section>
+<section><h2>Find what sits between ideas</h2><p>Connections looks for questions that join two ideas, then looks for prior work and counterexamples.</p><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/links-still.webp"><img src="media/links.webp" width="1100" height="697" loading="lazy" alt="Two ideas joined by a question"></picture></section>
+<section>
+<h2>Yours, on your Mac</h2>
+<ul>
+<li>Works with Claude Code, Codex, Gemini CLI, opencode, Ollama and LM Studio.</li>
+<li>Ideas are files on your Mac. There's no account, server or analytics.</li>
+<li>Each turn goes only to the AI you picked. With Ollama or LM Studio, nothing leaves your Mac.</li>
+<li>Needs macOS 14 or later. It isn't notarized by Apple, so the first launch takes <a href="https://github.com/omnididact/thinktank#install">one extra step</a>.</li>
+</ul>
+</section>
+</main>
+<footer>Free under the MIT license. Recorded in the app's demo mode with sample answers. <a href="https://github.com/omnididact/thinktank/blob/main/docs/guide.md">Guide</a> · <a href="https://github.com/omnididact/thinktank/blob/main/SECURITY.md">Privacy and security</a> · <a href="https://buymeacoffee.com/mikeangelo">Buy me a coffee</a></footer>
+</body>
+</html>
