@@ -21,7 +21,8 @@ You don't have to finish first. A handoff part-way through is honest about what 
 ## Private by default
 
 - **Everything stays on your Mac.** Ideas live in `~/Library/Application Support/Thinktank/`. There is no account, server or telemetry.
-- **The only thing that leaves is what a turn sends to the AI you picked.** That covers the map and any project folder or file you attach. Attached folders are read as text each turn: the layout, plus README and manifest files. Their paths are never put in a shared idea file. With Claude, the AI can also open other files inside a folder you attach, but nothing outside it.
+- **The only part of your ideas that leaves is what a turn sends to the AI you picked.** That covers the map and any project folder or file you attach. Attached folders are read as text each turn: the layout, plus README and manifest files. Their paths are never put in a shared idea file. With Claude, the AI can also open other files inside a folder you attach, but nothing outside it.
+- **Update checks are opt-in.** They fetch a small file from GitHub and never include your ideas.
 - **Sharing is always something you do by hand.** You export a file and send it yourself. Nothing is published.
 
 ## Community: planned, off unless you turn it on

@@ -3,6 +3,7 @@ import SwiftUI
 /// Settings (⌘, or the gear in the toolbar), in the app's own look: a display title, frosted cards, pill choices.
 struct SettingsView: View {
     @EnvironmentObject var thinker: Thinker
+    @EnvironmentObject var updates: Updates
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -10,7 +11,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: Theme.l) {
             VStack(alignment: .leading, spacing: Theme.xs) {
                 Text("Settings").font(.tt(Theme.display, .bold)).tracking(Theme.tracking)
-                Text("What each call costs, and how the roundtable runs.").font(.tt(Theme.body)).foregroundStyle(.secondary)
+                Text("What each call costs, how the roundtable runs, and updates.").font(.tt(Theme.body)).foregroundStyle(.secondary)
             }
 
             group("Models") {
@@ -32,6 +33,12 @@ struct SettingsView: View {
                 divider
                 row("Rounds on its own", "How many rounds the table may take before it hands back to you.") {
                     Pills(values: Array(1...3), selection: $thinker.tableRounds)
+                }
+            }
+
+            group("Updates") {
+                row("Check automatically", "Asks GitHub for a new version once a day. Your ideas are never part of it.") {
+                    Toggle("Check for updates automatically", isOn: $updates.automatic).labelsHidden().disabled(!updates.running)
                 }
             }
 

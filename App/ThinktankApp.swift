@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 @main
 struct ThinktankApp: App {
     @StateObject private var thinker: Thinker
+    @StateObject private var updates: Updates
     private let prefs: UserDefaults
 
     init() {
@@ -16,6 +17,7 @@ struct ThinktankApp: App {
         prefs = mock ? UserDefaults(suiteName: "thinktank-mock")! : .standard
         let t = Thinker(runner: mock ? MockThinker() : RoutingRunner(), defaults: prefs)
         _thinker = StateObject(wrappedValue: t)
+        _updates = StateObject(wrappedValue: Updates(start: !mock))
         // Demo/screenshot aid for mock mode only.
         if mock, let seed = env["THINKTANK_SEED"] {
             Task { @MainActor in
@@ -70,6 +72,7 @@ struct ThinktankApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(thinker)
+                .environmentObject(updates)
                 .defaultAppStorage(prefs)
                 .frame(minWidth: 1100, minHeight: 720)
                 .preferredColorScheme(.dark)
@@ -77,6 +80,9 @@ struct ThinktankApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updates.updater.checkForUpdates() }.disabled(!updates.canCheck)
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { thinker.showSettings = true }.keyboardShortcut(",")
             }

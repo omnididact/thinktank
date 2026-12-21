@@ -1,7 +1,7 @@
 # Developing Thinktank
 
-You need a Mac with Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). There are no
-other dependencies.
+You need a Mac with Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). The one
+other dependency, Sparkle (app updates), is fetched by Xcode.
 
 ```sh
 swift test          # core logic: no app, no network, no AI usage
@@ -76,13 +76,26 @@ Point at a specific tool with `THINKTANK_CLAUDE=/path/to/claude` (also `_CODEX`,
 
 ## Releasing
 
-Releases are built on a Mac; the project uses no GitHub Actions. Raise `MARKETING_VERSION` in `project.yml`, commit, run
-`swift test`, then:
+Releases are built on a Mac; the project uses no GitHub Actions. Installed copies update through
+[Sparkle](https://sparkle-project.org), which reads `docs/appcast.xml` from GitHub Pages.
+
+Raise both `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` (updates compare the second one), run
+`swift test`, then, with Sparkle's tools from its
+[release page](https://github.com/sparkle-project/Sparkle/releases) in `$SPARKLE`:
 
 ```sh
+V=0.1.1
 xcodegen generate
 xcodebuild -project Thinktank.xcodeproj -scheme Thinktank -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build build
-ditto -c -k --keepParent build/Build/Products/Release/Thinktank.app Thinktank.zip
-git tag v0.1.0 && git push origin v0.1.0
-gh release create v0.1.0 Thinktank.zip --generate-notes
+mkdir -p build/release && rm -f build/release/*
+ditto -c -k --keepParent build/Build/Products/Release/Thinktank.app build/release/Thinktank.zip
+"$SPARKLE/bin/generate_appcast" --account thinktank --download-url-prefix "https://github.com/omnididact/thinktank/releases/download/v$V/" build/release
+git tag v$V && git push origin v$V
+gh release create v$V build/release/Thinktank.zip --generate-notes
 ```
+
+Last, copy `build/release/appcast.xml` to `docs/`, commit and push. Do it after the release exists: the push is what offers
+the update to everyone.
+
+The signing key lives in the maintainer's login Keychain. Keep a backup somewhere safe, never in the repo
+(`generate_keys --account thinktank -x <file>` exports it). Without it, installed copies can't be updated.

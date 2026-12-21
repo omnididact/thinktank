@@ -89,8 +89,9 @@ Everything the app does, in one place. New here? Start with the [README](../READ
 - **While you wait**: a slow turn (free models can take a minute) shows how long that model usually takes, learned from
   your past turns, and a quick question about the idea. Answers go into the next step as your own words.
 - **Settings** (⌘, or the gear): Free models only (every call through opencode's and OpenRouter's free models; not
-  local ones), and the roundtable's second lap, seats and rounds.
-- **Private by default**: ideas stay on your Mac; the only thing that leaves is what a turn sends to the AI you
+  local ones), the roundtable's second lap, seats and rounds, and automatic update checks. The app asks about those once,
+  on its second launch. **Thinktank ▸ Check for Updates…** checks right away.
+- **Private by default**: ideas stay on your Mac; the only part of them that leaves is what a turn sends to the AI you
   picked; sharing is always a file you send yourself. Community features are planned and off unless you turn them
   on: [product.md](product.md).
 - **Ideas**: `+` or ⌘N starts a new one; the idea's name in the toolbar is a menu that switches between them. ⌘S confirms the save,

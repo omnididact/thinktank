@@ -6,8 +6,12 @@ Use **Report a vulnerability** under this repository's Security tab. Please don'
 
 ## What leaves your Mac
 
-Thinktank has no server, account or analytics. Its own network calls go only to Ollama and LM Studio on your Mac. Each turn
-hands your idea to the AI tool you picked, which sends it to its provider under that provider's terms. If you attach a
+Thinktank has no server, account or analytics. Its own network calls go only to Ollama and LM Studio on
+your Mac, and to GitHub for updates: when you choose **Check for Updates…**, or once a day if you agreed to automatic checks.
+GitHub sees your IP address and the app's version, never your ideas. An update installs only if it carries the project's
+signature. Turn automatic checks off in Settings.
+
+Each turn hands your idea to the AI tool you picked, which sends it to its provider under that provider's terms. If you attach a
 project, its folder layout, README and manifest files go too, every turn.
 
 ## What the AI can do

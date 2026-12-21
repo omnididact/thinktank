@@ -83,6 +83,7 @@ If an AI you installed isn't found, start Thinktank once with its path, for exam
 
 - Ideas are files on your Mac, in `~/Library/Application Support/Thinktank`. No account, no server, no analytics.
 - Each turn sends your idea, and any project you attach, to the AI you picked. With Ollama or LM Studio it stays on your Mac.
+- Checking for updates contacts GitHub, and only if you agree. Turn it off any time in Settings.
 - The AI can't run commands or change files. [SECURITY.md](SECURITY.md) has the details and the limits.
 
 ## Contributing
