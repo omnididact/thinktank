@@ -28,12 +28,6 @@ enum CameraCommand: Equatable { case zoomIn, zoomOut, fit }
 
 @MainActor
 final class Thinker: ObservableObject {
-    nonisolated static let models: [(name: String, id: String)] = [
-        ("Opus 5.5", "claude-opus-5-5"), ("Fable 5.2", "claude-fable-5-2"),
-        ("Sonnet 5.5", "claude-sonnet-5-5"), ("Haiku 5.5", "claude-haiku-5-5"),
-    ]
-    static let efforts = ["low", "medium", "high", "xhigh", "max"]
-
     @Published private(set) var idea: Idea?
     @Published private(set) var ideas: [Idea] = []
     @Published private(set) var territory = Territory()
@@ -107,7 +101,6 @@ final class Thinker: ObservableObject {
     private var runID = 0
     private var pendingDecisions: [String] = []
     private var draftNodes: [NewNode] = []
-    private var draftIndex: Int?
     private var draftJSON = ""
     private var writingCard = false
     private var derivedFor: Idea?
@@ -118,8 +111,8 @@ final class Thinker: ObservableObject {
     var provider: Provider { Provider.parse(model).provider }
     var isLocal: Bool { provider.isLocal }
     var modelOption: ModelOption? { providers.first { $0.provider == provider }?.models.first { $0.id == model } }
-    var modelName: String { modelOption?.name ?? Self.models.first { $0.id == model }?.name ?? Provider.parse(model).slug }
-    var efforts: [String] { modelOption?.efforts ?? (provider == .claude ? Providers.claudeEfforts : []) }
+    var modelName: String { modelOption?.name ?? provider.builtInModels.first { $0.id == model }?.name ?? Provider.parse(model).slug }
+    var efforts: [String] { modelOption?.efforts ?? provider.efforts }
     /// Providers that can run a turn right now.
     var readyProviders: [ProviderStatus] { providers.filter { $0.state == .ready && !$0.models.isEmpty } }
 
@@ -289,7 +282,7 @@ final class Thinker: ObservableObject {
 
     init(runner: Thinking, store: IdeaStore = IdeaStore(), defaults: UserDefaults = .standard) {
         self.runner = runner; self.store = store; self.defaults = defaults
-        model = defaults.string(forKey: "model") ?? Self.models[0].id
+        model = defaults.string(forKey: "model") ?? Provider.claude.builtInModels[0].id
         effort = defaults.string(forKey: "effort") ?? "medium"
         let locked = defaults.bool(forKey: "depthLocked")
         depthLocked = locked
@@ -572,16 +565,10 @@ final class Thinker: ObservableObject {
         case .scoutFinished(let id):
             if let i = scouts.firstIndex(where: { $0.id == id }) { scouts[i].done = true; scouts[i].status = "Reported" }
             if !scouts.isEmpty && scouts.allSatisfy(\.done) { step("Merging the scouts' findings…") }
-        case .blockStart(let index, let tool):
-            if tool == "StructuredOutput" {
-                draftIndex = index; draftJSON = ""
-                step("Writing the map…")
-            } else {
-                if index == draftIndex { draftIndex = nil }
-                if let t = tool, ["WebSearch", "WebFetch"].contains(t) { step(StreamParser.describe(tool: t, input: [:])) }
-            }
-        case .inputDelta(let index, let chunk):
-            guard index == draftIndex else { return }
+        case .answerStarted:
+            draftJSON = ""
+            step("Writing the map…")
+        case .answer(let chunk):
             draftJSON += chunk
             guard chunk.contains("}") else { return }   // a node can only complete on a closing brace
             let nodes = DraftParser.nodes(in: draftJSON)
@@ -611,7 +598,7 @@ final class Thinker: ObservableObject {
     private func resetProgress() {
         activity = []; narration = ""; narrationBuffer = ""; status = nil
         startedAt = Date(); lastEventAt = Date()
-        draftNodes = []; draftIndex = nil; draftJSON = ""; writingCard = false
+        draftNodes = []; draftJSON = ""; writingCard = false
         preview = nil; draftIDs = []
     }
 

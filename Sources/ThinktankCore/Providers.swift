@@ -43,6 +43,31 @@ enum Provider: String, CaseIterable, Identifiable, Codable {
     var hasScouts: Bool { self == .claude }
     /// The CLI keeps sessions Thinktank can resume.
     var resumes: Bool { self == .claude }
+    /// Can open the attached project files itself, on top of the text it is sent.
+    var readsFiles: Bool { self == .claude }
+    /// Effort levels to offer before a model's own are known.
+    var efforts: [String] { self == .claude ? ["low", "medium", "high", "xhigh", "max"] : [] }
+    /// The models known without asking the tool. Gemini's are its CLI's aliases, which follow Google's current models.
+    var builtInModels: [ModelOption] {
+        let known: [(slug: String, name: String)]
+        switch self {
+        case .claude: known = [("claude-opus-5-5", "Opus 5.5"), ("claude-fable-5-2", "Fable 5.2"),
+                               ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5")]
+        case .gemini: known = [("auto", "Auto"), ("pro", "Pro"), ("flash", "Flash"), ("flash-lite", "Flash-Lite")]
+        case .codex, .opencode, .ollama, .lmstudio: known = []
+        }
+        return known.map { ModelOption(provider: self, slug: $0.slug, name: $0.name, efforts: efforts,
+                                       defaultEffort: efforts.isEmpty ? nil : "medium") }
+    }
+    /// What the CLI at `path` offers now. Local models come from `LocalModels.scan`.
+    func models(at path: String) async -> [ModelOption] {
+        switch self {
+        case .claude, .gemini: return builtInModels
+        case .codex: return Providers.codexModels(Data(await Shell.run(path, ["debug", "models"], timeout: 15).stdout.utf8))
+        case .opencode: return Providers.openCodeModels(await Shell.run(path, ["models"], timeout: 20).stdout)
+        case .ollama, .lmstudio: return []
+        }
+    }
     /// The answer is held to the turn's JSON schema; the others are asked for it in the prompt and parsed leniently.
     var enforcesSchema: Bool { self != .gemini && self != .opencode }
 
@@ -129,12 +154,8 @@ struct ProviderStatus: Identifiable, Equatable {
 }
 
 enum Providers {
-    static let claudeEfforts = ["low", "medium", "high", "xhigh", "max"]
     /// Codex also lists "ultra" (hands work to sub-agents) and "persistent" (long-running tasks): wrong for one map turn.
     static let codexEfforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
-    /// Gemini CLI aliases; they follow Google's current models without the app needing an update.
-    static let geminiModels = [("auto", "Auto"), ("pro", "Pro"), ("flash", "Flash"), ("flash-lite", "Flash-Lite")]
-
     /// Looks for every provider at once. Runs only status and list commands; installs and downloads nothing.
     static func scan() async -> (statuses: [ProviderStatus], local: LocalScan) {
         async let local = LocalModels.scan()
@@ -168,26 +189,21 @@ enum Providers {
         case .claude:
             let out = await Shell.run(path, ["auth", "status"], timeout: 10)
             s.state = (claudeSignedIn(out.stdout) ?? (out.status == 0)) ? .ready : .signedOut
-            s.models = Thinker.models.map {
-                ModelOption(provider: .claude, slug: $0.id, name: $0.name, efforts: claudeEfforts, defaultEffort: "medium")
-            }
         case .codex:
             let status = await Shell.run(path, ["login", "status"], timeout: 10)
             // `codex login status` prints to stderr.
             s.state = status.status == 0 && (status.stdout + status.stderr).localizedCaseInsensitiveContains("logged in") ? .ready : .signedOut
-            s.models = codexModels(Data(await Shell.run(path, ["debug", "models"], timeout: 15).stdout.utf8))
         case .gemini:
             let home = NSHomeDirectory() + "/.gemini/"
             let env = ProcessInfo.processInfo.environment
             let signedIn = ["oauth_creds.json", "google_accounts.json"].contains { FileManager.default.fileExists(atPath: home + $0) }
                 || env["GEMINI_API_KEY"] != nil || env["GOOGLE_API_KEY"] != nil
             s.state = signedIn ? .ready : .signedOut
-            s.models = geminiModels.map { ModelOption(provider: .gemini, slug: $0.0, name: $0.1) }
-        case .opencode:
-            s.models = openCodeModels(await Shell.run(path, ["models"], timeout: 20).stdout)
-            if s.models.isEmpty { s.state = .signedOut }
+        case .opencode: break   // signed out when it lists no models
         case .ollama, .lmstudio: break
         }
+        s.models = await p.models(at: path)
+        if p == .opencode, s.models.isEmpty { s.state = .signedOut }
         return s
     }
 
@@ -314,6 +330,14 @@ func extractJSON(_ text: String) -> Data? {
     return (try? JSONSerialization.jsonObject(with: d)) == nil ? nil : d
 }
 
+extension ResultInfo {
+    /// A provider's whole answer as a result, for those that hand back plain text. Nil when there is no JSON in it.
+    init?(answer: String) {
+        guard let d = extractJSON(answer) else { return nil }
+        self.init(sessionID: nil, isError: false, text: answer, structured: d, cost: nil)
+    }
+}
+
 /// System prompt, and the schema when the CLI can't enforce it, folded into one message for CLIs without a system flag.
 func combinedPrompt(_ r: ThinkRequest, schemaInPrompt: Bool) -> String {
     var s = r.system + "\n\nYou have no tools for this task: answer from what you know.\n"
@@ -380,7 +404,7 @@ struct CodexRunner: Thinking {
             }
             return true
         }
-        if let a = answer, let d = extractJSON(a) { return ResultInfo(sessionID: nil, isError: false, text: a, structured: d, cost: nil) }
+        if let result = answer.flatMap(ResultInfo.init(answer:)) { return result }
         throw ThinkError.failed(failure ?? (r.stderr.isEmpty ? "Codex exited without an answer." : String(r.stderr.suffix(400))))
     }
 }
@@ -407,19 +431,19 @@ struct GeminiRunner: Thinking {
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         guard let bin = Shell.locate("gemini") else { throw ThinkError.failed("Couldn't find the `gemini` command. Install the Gemini CLI, then try again.") }
         onEvent(.status("Asking Gemini…"))
-        onEvent(.blockStart(index: 0, tool: "StructuredOutput"))
+        onEvent(.answerStarted)
         var text = "", failure: String?
         let r = try await Shell.stream(bin, Self.arguments(model: Provider.parse(request.model).slug,
                                                            prompt: combinedPrompt(request, schemaInPrompt: true)), stdin: nil) { line in
             switch Self.parse(line) {
-            case .text(let t)?: text += t; onEvent(.inputDelta(index: 0, json: t))
+            case .text(let t)?: text += t; onEvent(.answer(t))
             case .failed(let m)?: failure = m
             case .done?: return false
             case nil: break
             }
             return true
         }
-        if let d = extractJSON(text) { return ResultInfo(sessionID: nil, isError: false, text: text, structured: d, cost: nil) }
+        if let result = ResultInfo(answer: text) { return result }
         throw ThinkError.failed(failure ?? (text.isEmpty ? (r.stderr.isEmpty ? "Gemini exited without an answer." : String(r.stderr.suffix(400)))
                                             : "Gemini's answer wasn't the map's JSON. Try again, or pick another model."))
     }
@@ -453,19 +477,19 @@ struct OpenCodeRunner: Thinking {
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         guard let bin = Shell.locate("opencode") else { throw ThinkError.failed("Couldn't find the `opencode` command. Install opencode, then try again.") }
         onEvent(.status("Asking opencode…"))
-        onEvent(.blockStart(index: 0, tool: "StructuredOutput"))
+        onEvent(.answerStarted)
         var text = "", failure: String?
         let r = try await Shell.stream(bin, Self.arguments(model: Provider.parse(request.model).slug, effort: request.effort,
                                                            prompt: combinedPrompt(request, schemaInPrompt: true)), stdin: nil, env: Self.noTools) { line in
             switch Self.parse(line) {
-            case .text(let t)?: text += t; onEvent(.inputDelta(index: 0, json: t))
+            case .text(let t)?: text += t; onEvent(.answer(t))
             case .failed(let m)?: failure = m
             case .done?: return false   // opencode may linger after the answer; the turn is over
             case nil: break
             }
             return true
         }
-        if let d = extractJSON(text) { return ResultInfo(sessionID: nil, isError: false, text: text, structured: d, cost: nil) }
+        if let result = ResultInfo(answer: text) { return result }
         throw ThinkError.failed(failure ?? (text.isEmpty ? (r.stderr.isEmpty ? "opencode exited without an answer." : String(r.stderr.suffix(400)))
                                             : "The model's answer wasn't the map's JSON. Try again, or pick another model."))
     }

@@ -240,11 +240,16 @@ final class LiveProgressTests: XCTestCase {
         let text = #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Here"}},"parent_tool_use_id":null}"#
         let scout = #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"x"}},"parent_tool_use_id":"agent1"}"#
         let think = #"{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}"#
-        XCTAssertEqual(StreamParser.parse(start), [.blockStart(index: 1, tool: "StructuredOutput")])
-        XCTAssertEqual(StreamParser.parse(delta), [.inputDelta(index: 1, json: "{\"no")])
-        XCTAssertEqual(StreamParser.parse(text), [.textDelta("Here")])
-        XCTAssertEqual(StreamParser.parse(scout), [])
-        XCTAssertEqual(StreamParser.parse(think), [.thinkingTokens(50)])
+        let search = #"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"w","name":"WebSearch","input":{}}},"parent_tool_use_id":null}"#
+        var parser = StreamParser()
+        XCTAssertEqual(parser.parse(delta), [], "only the answer's own block is the answer")
+        XCTAssertEqual(parser.parse(start), [.answerStarted])
+        XCTAssertEqual(parser.parse(delta), [.answer("{\"no")])
+        XCTAssertEqual(parser.parse(search), [.status("Searching: the web")])
+        XCTAssertEqual(parser.parse(delta), [], "another tool took over that block")
+        XCTAssertEqual(parser.parse(text), [.textDelta("Here")])
+        XCTAssertEqual(parser.parse(scout), [])
+        XCTAssertEqual(parser.parse(think), [.thinkingTokens(50)])
         XCTAssertTrue(ClaudeCLI.arguments(for: ThinkRequest(model: "m", effort: "low", prompt: "p")).contains("--include-partial-messages"))
     }
 
@@ -288,7 +293,8 @@ final class DecisionTests: XCTestCase {
 final class ParserTests: XCTestCase {
     func testRealSubagentStreamYieldsScoutLifecycle() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("subagent-stream.jsonl")
-        let events = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").flatMap { StreamParser.parse(String($0)) }
+        var parser = StreamParser()
+        let events = try String(contentsOf: url, encoding: .utf8).split(separator: "\n").flatMap { parser.parse(String($0)) }
         let started = events.compactMap { if case .scoutStarted(let id, let lens) = $0 { return (id, lens) } else { return nil } }
         XCTAssertEqual(started.count, 2)
         XCTAssertTrue(started[0].1.contains("skeptic"), started[0].1)
@@ -298,16 +304,18 @@ final class ParserTests: XCTestCase {
     }
 
     func testScoutStatusAndMainStatus() {
+        var parser = StreamParser()
         let sub = #"{"type":"assistant","parent_tool_use_id":"toolu_X","message":{"content":[{"type":"tool_use","name":"WebSearch","input":{"query":"q"}}]}}"#
-        XCTAssertEqual(StreamParser.parse(sub), [.scoutStatus(id: "toolu_X", status: "Searching: q")])
+        XCTAssertEqual(parser.parse(sub), [.scoutStatus(id: "toolu_X", status: "Searching: q")])
         let two = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A","name":"Agent","input":{"description":"Lens: Skeptic"}},{"type":"tool_use","id":"B","name":"Task","input":{"description":"Analogy"}}]}}"#
-        XCTAssertEqual(StreamParser.parse(two), [.scoutStarted(id: "A", lens: "Skeptic"), .scoutStarted(id: "B", lens: "Analogy")])
-        XCTAssertEqual(StreamParser.parse("not json"), [])
+        XCTAssertEqual(parser.parse(two), [.scoutStarted(id: "A", lens: "Skeptic"), .scoutStarted(id: "B", lens: "Analogy")])
+        XCTAssertEqual(parser.parse("not json"), [])
     }
 
     func testResultDecodesTurnAndToleratesBadKinds() throws {
+        var parser = StreamParser()
         let line = #"{"type":"result","subtype":"success","is_error":false,"session_id":"s1","result":"","structured_output":{"nodes":[{"id":"n1","parent":"root","kind":"wat","title":"t","detail":"d","importance":9,"lens":""}],"links":[{"from":"n1","to":"n2","kind":"needs","why":"w"}],"lenses":["A"],"card":{"title":"C","summary":"S","glossary":[],"claims":[],"stage":"","render_html":null}}}"#
-        guard case .result(let info) = StreamParser.parse(line).first else { return XCTFail() }
+        guard case .result(let info) = parser.parse(line).first else { return XCTFail() }
         let t = try StreamParser.decodeTurn(info)
         XCTAssertEqual(t.nodes[0].kind, .option)
         XCTAssertEqual(t.nodes[0].importance, 5)
@@ -582,7 +590,7 @@ final class ThinkerTests: XCTestCase {
 
     private func streamDraft(_ r: ScriptedRunner, of t: TurnResult) {
         let json = String(decoding: try! JSONEncoder().encode(t), as: UTF8.self)
-        r.events = [.blockStart(index: 0, tool: "StructuredOutput"), .inputDelta(index: 0, json: json)]
+        r.events = [.answerStarted, .answer(json)]
     }
 
     func testARequestThatReplacesAnUpdateLeavesNoneOfItsDraftBehind() async {
@@ -632,7 +640,7 @@ final class ThinkerTests: XCTestCase {
         let json = String(decoding: try! JSONEncoder().encode(final), as: UTF8.self)
         let (t, r, _) = make([ok("S1", final)])
         let cut = json.range(of: #""id":"n2""#)!.lowerBound
-        r.events = [.blockStart(index: 0, tool: "StructuredOutput"), .inputDelta(index: 0, json: String(json[..<cut])), .textDelta("Mapping it")]
+        r.events = [.answerStarted, .answer(String(json[..<cut])), .textDelta("Mapping it")]
         r.delay = 80_000_000
         t.submit("idea")
         for _ in 0..<40 where t.draftIDs.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
@@ -691,6 +699,18 @@ final class ThinkerTests: XCTestCase {
         XCTAssertTrue(r.calls[0].prompt.contains("LENSES: Skeptic, Cost"))
         XCTAssertEqual(t.scouts.first?.done, true)
         XCTAssertEqual(t.scouts.first?.lens, "Skeptic")
+    }
+
+    func testOnlyAProviderThatReadsFilesIsToldItCan() async {
+        let (t, r, _) = make([ok("S1", turn([n("n1")])), ok("S1", turn([])), ok("S1", turn([]))])
+        t.submit("idea"); await settle(t)
+        t.attach(["/x"])
+        t.submit("more"); await settle(t)
+        t.model = "gemini:pro"
+        t.submit("again"); await settle(t)
+        XCTAssertTrue(r.calls[1].prompt.contains("Read, Grep and Glob"))
+        XCTAssertTrue(r.calls[2].prompt.contains("PROJECT CONTEXT"))
+        XCTAssertFalse(r.calls[2].prompt.contains("Read, Grep and Glob"))
     }
 
     func testFailedResumeRetriesFreshOnceAndErrorsSurface() async {
@@ -864,7 +884,7 @@ final class LiveTests: XCTestCase {
         let cli = ClaudeCLI(workDir: FileManager.default.temporaryDirectory.appendingPathComponent("tt-live"))
         let draft = LockedBuffer()
         let r1 = try await cli.run(ThinkRequest(model: "claude-haiku-5-5", effort: "low", prompt: Prompt.user(idea, .seed(idea.title)))) { e in
-            if case .inputDelta(_, let j) = e { draft.append(Data(j.utf8)) }
+            if case .answer(let j) = e { draft.append(Data(j.utf8)) }
         }
         let streamed = draft.string
         print("STREAMED:", streamed.count, "chars;", DraftParser.nodes(in: streamed).count, "nodes recoverable mid-stream")
@@ -1070,7 +1090,7 @@ final class LocalLiveTests: XCTestCase {
         let draft = LockedBuffer()
         let started = Date()
         let r = try await RoutingRunner().run(ThinkRequest(model: model, effort: "low", prompt: Prompt.user(idea, .seed(idea.title)))) { e in
-            if case .inputDelta(_, let j) = e { draft.append(Data(j.utf8)) }
+            if case .answer(let j) = e { draft.append(Data(j.utf8)) }
         }
         if Provider.parse(model).provider != .codex {   // Codex sends its answer whole, at the end
             XCTAssertFalse(DraftParser.nodes(in: draft.string).isEmpty, "nodes arrive while the answer is still being written")
@@ -1150,7 +1170,7 @@ final class ProviderTests: XCTestCase {
         let d = UserDefaults(suiteName: "tt-effort-\(UUID())")!
         let t = Thinker(runner: MockThinker(), defaults: d)
         t.model = "claude-haiku-5-5"; t.effort = "xhigh"
-        XCTAssertEqual(t.efforts, Providers.claudeEfforts)
+        XCTAssertEqual(t.efforts, ["low", "medium", "high", "xhigh", "max"])
         t.model = "gemini:pro"
         XCTAssertEqual(t.efforts, [], "Gemini has no effort setting")
         XCTAssertFalse(t.provider.hasScouts)
@@ -1233,11 +1253,11 @@ final class TableRunner: Thinking, @unchecked Sendable {
                 }
             }
         }
-        onEvent(.blockStart(index: 0, tool: "StructuredOutput"))
+        onEvent(.answerStarted)
         var i = text.startIndex
         while i < text.endIndex {   // stream it in small pieces, like a provider
             let j = text.index(i, offsetBy: 5, limitedBy: text.endIndex) ?? text.endIndex
-            onEvent(.inputDelta(index: 0, json: String(text[i..<j]))); i = j
+            onEvent(.answer(String(text[i..<j]))); i = j
         }
         return ResultInfo(sessionID: "s", isError: false, text: "", structured: Data(text.utf8), cost: nil)
     }
@@ -1708,7 +1728,6 @@ final class ShareAndSoloTests: XCTestCase {
         XCTAssertEqual(t.table.first?.says, "Too broad.")
         let args = ClaudeCLI.arguments(for: ThinkRequest(model: "m", effort: "e", prompt: "p", dirs: ["/a", "/b"]))
         XCTAssertEqual(args.indices.filter { args[$0] == "--add-dir" }.map { args[$0 + 1] }, ["/a", "/b"])
-        XCTAssertTrue(ProjectContext.section(["/x"], canRead: true).contains("Read, Grep and Glob"))
     }
 }
 
