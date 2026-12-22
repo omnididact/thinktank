@@ -1065,6 +1065,12 @@ final class LocalTests: XCTestCase {
         } else { XCTFail("an error line should fail the turn") }
     }
 
+    func testALocalReplyMustBeJSONAndNothingElse() {
+        XCTAssertNotNil(LocalRunner.result(#"{"nodes":[]}"#))
+        XCTAssertNil(LocalRunner.result("Sure:\n```json\n{\"nodes\":[]}\n```"))
+        XCTAssertNil(LocalRunner.result(#"{"nodes":["#))
+    }
+
     func testRouterSendsLocalIdsToTheLocalRunner() async throws {
         struct Tag: Thinking {
             let name: String
@@ -1511,7 +1517,8 @@ final class TableAndContextTests: XCTestCase {
         let runner = MeetingRunner(picks: ["Specialist nurse", "Someone else"])
         let store = IdeaStore(dir: dir)
         let t = Thinker(runner: runner, store: store, defaults: UserDefaults(suiteName: UUID().uuidString)!)
-        t.seatCount = 1; t.tableRounds = 1   // one seat: a solo table whatever providers this Mac has
+        t.scanned = true   // don't look for this Mac's real providers
+        t.seatCount = 1; t.tableRounds = 1
         func meet(_ text: String) async throws {
             t.depth = .roundtable; t.submit(text)
             while t.isThinking { try await Task.sleep(nanoseconds: 5_000_000) }
@@ -1559,6 +1566,7 @@ final class TableAndContextTests: XCTestCase {
             defer { try? FileManager.default.removeItem(at: dir) }
             let runner = TableRunner()
             let t = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+            t.scanned = true   // don't look for this Mac's real providers
             t.model = "claude-opus-5-5"
             t.seatCount = count
             for s in t.seats { t.cast(s.role, as: codex) }

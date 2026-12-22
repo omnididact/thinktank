@@ -3,28 +3,32 @@ import Foundation
 /// Offline stand-in for the CLI (THINKTANK_MOCK=1): exercises the whole UI, including scouts
 /// and bridges, without spending subscription usage.
 struct MockThinker: Thinking {
+    var paced = true   // off in tests: the pauses are only there to be watched
+
+    private func pause(_ nanoseconds: UInt64) async throws { if paced { try await Task.sleep(nanoseconds: nanoseconds) } }
+
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         onEvent(.status("Reading the idea…"))
         if request.deep {
             let lenses = request.lenses
             for (i, l) in lenses.enumerated() { onEvent(.scoutStarted(id: "s\(i)", lens: l)) }
             for i in lenses.indices {
-                try await Task.sleep(nanoseconds: 500_000_000)
+                try await pause(500_000_000)
                 onEvent(.scoutStatus(id: "s\(i)", status: "Searching: prior art"))
             }
-            try await Task.sleep(nanoseconds: 700_000_000)
+            try await pause(700_000_000)
             for i in lenses.indices { onEvent(.scoutFinished(id: "s\(i)")) }
         }
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await pause(500_000_000)
         if let slow = ProcessInfo.processInfo.environment["THINKTANK_MOCK_SLOW"].flatMap(Double.init) {   // a free model's pace
-            try await Task.sleep(nanoseconds: UInt64(slow * 1_000_000_000))
+            try await pause(UInt64(slow * 1_000_000_000))
         }
 
         if request.purpose == .cast {
             let picked = Self.table.map { ["role": $0.role, "brief": $0.brief] }
             return ResultInfo(sessionID: nil, isError: false, text: "", structured: try JSONSerialization.data(withJSONObject: ["seats": picked]), cost: 0)
         }
-        if case .reply(let role) = request.purpose { return try await Self.reply(role, onEvent: onEvent) }
+        if case .reply(let role) = request.purpose { return try await reply(role, onEvent: onEvent) }
         let idea = request.ideas.first ?? Idea(title: "")
         let data: Data
         if request.purpose == .connections {
@@ -94,7 +98,7 @@ struct MockThinker: Thinking {
             // Stream the answer the way the CLI does with --include-partial-messages.
             onEvent(.thinkingTokens(120))
             for word in "Mapping the open questions first, then the options worth comparing.".split(separator: " ") {
-                onEvent(.textDelta(word + " ")); try await Task.sleep(nanoseconds: 60_000_000)
+                onEvent(.textDelta(word + " ")); try await pause(60_000_000)
             }
             // Nodes first, as the real schema asks, so the map fills in while the rest is still being written.
             var rest = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
@@ -112,7 +116,7 @@ struct MockThinker: Thinking {
                 }
                 text = "{\"table\":" + String(decoding: try JSONSerialization.data(withJSONObject: talk), as: UTF8.self) + "," + text.dropFirst()
             }
-            try await Self.stream(text, onEvent: onEvent)
+            try await stream(text, onEvent: onEvent)
             return ResultInfo(sessionID: "mock-session", isError: false, text: "", structured: Data(text.utf8), cost: 0)
         }
         return ResultInfo(sessionID: "mock-session", isError: false, text: "", structured: data, cost: 0)
@@ -170,7 +174,7 @@ struct MockThinker: Thinking {
     static func json(_ s: String) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: [s]), as: UTF8.self).dropFirst().dropLast().description }
 
     /// Streams like a provider does, in small pieces, so the table can be watched as it types.
-    static func stream(_ text: String, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws {
+    private func stream(_ text: String, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws {
         onEvent(.answerStarted)
         let talkEnds = text.range(of: #""nodes""#)?.lowerBound ?? text.endIndex
         var i = text.startIndex
@@ -178,14 +182,14 @@ struct MockThinker: Thinking {
             let size = i < talkEnds ? 7 : 90
             let j = text.index(i, offsetBy: size, limitedBy: text.endIndex) ?? text.endIndex
             onEvent(.answer(String(text[i..<j]))); i = j
-            try await Task.sleep(nanoseconds: i < talkEnds ? 45_000_000 : 70_000_000)
+            try await pause(i < talkEnds ? 45_000_000 : 70_000_000)
         }
     }
 
-    static func reply(_ role: String, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
-        let line = line(replies, role) ?? ("", "Agreed, mostly.")
+    private func reply(_ role: String, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
+        let line = Self.line(Self.replies, role) ?? ("", "Agreed, mostly.")
         let text = String(decoding: try JSONSerialization.data(withJSONObject: ["replies": [["to": line.to, "says": line.says]]]), as: UTF8.self)
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await pause(300_000_000)
         try await stream(text, onEvent: onEvent)
         return ResultInfo(sessionID: nil, isError: false, text: "", structured: Data(text.utf8), cost: 0)
     }

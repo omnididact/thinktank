@@ -410,7 +410,7 @@ enum Roundtable {
             self.seats = seats
             chairModel = Roundtable.chairModel(seats, picked: picked)
             scouts = Roundtable.isSolo(seats) || seats.contains(where: \.isOpen) ? []
-                : seats.map { Scout(id: $0.role, lens: $0.role, status: SeatState.waiting.label, model: $0.model, seat: .waiting) }
+                : seats.map { Scout(id: $0.role, lens: $0.role, model: $0.model, seat: .waiting) }
         }
 
         /// Lines that arrived or grew.
@@ -435,7 +435,7 @@ enum Roundtable {
                 lines[i].proposals = p   // pinned to its opening line
             }
             guard let i = scouts.firstIndex(where: { $0.id == role }) else { return }
-            scouts[i].seat = state; scouts[i].status = state.label; scouts[i].done = state.isDone
+            scouts[i].seat = state
         }
 
         /// Seats that have the floor but not yet a word up.
@@ -495,11 +495,15 @@ enum Roundtable {
         return Ask(request: r) { try StreamParser.decode(Replies.self, $0).replies }
     }
 
-    /// The chair's answer is the meeting's turn, so whoever asked for the turn decodes it.
-    private static func chairRequest(_ base: ThinkRequest, solo: Bool) -> ThinkRequest {
+    /// The chair's answer is the meeting's turn. A solo cast's one call writes the conversation first, so it has no proposals.
+    private static func chairAsk(_ base: ThinkRequest, seats: [Seat], proposals: [(Seat, TurnResult)] = [], talk: [String] = [],
+                                 history: String, said: String?) -> Ask<TurnResult> {
+        let solo = isSolo(seats)
         var r = base
         r.purpose = .chair(solo: solo); r.resume = nil; r.deep = false
-        return r
+        r.prompt = solo ? soloPrompt(base.prompt, seats: seats, history: history, said: said) : chairPrompt(base.prompt, proposals: proposals, talk: talk)
+        if solo { r.schema = soloSchema }
+        return Ask(request: r, decode: StreamParser.decodeTurn)
     }
 
     /// One round, live. A solo cast is one call that writes the conversation, then the nodes. A mixed table
@@ -510,8 +514,7 @@ enum Roundtable {
                     crosstalk: Bool = true, runner: Thinking,
                     onLine: @escaping @Sendable (LiveLine) -> Void,
                     onSeat: @escaping @Sendable (String, SeatState) -> Void,
-                    onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
-        var chair = chairRequest(base, solo: isSolo(seats))
+                    onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> TurnResult {
         @Sendable func role(_ raw: Any?) -> String {
             let r = raw as? String ?? ""
             return seats.first { $0.role.caseInsensitiveCompare(r) == .orderedSame }?.role ?? r
@@ -521,10 +524,9 @@ enum Roundtable {
         }
 
         if isSolo(seats) {
-            chair.prompt = soloPrompt(base.prompt, seats: seats, history: history, said: said)
-            chair.schema = soloSchema
+            let chair = chairAsk(base, seats: seats, history: history, said: said)
             let draft = LiveDraft()
-            let info = try await runner.run(chair) { e in
+            let info = try await runner.run(chair.request) { e in
                 onEvent(e)
                 guard let (d, complete) = draft.feed(e, until: "nodes"), let rows = d["table"] as? [[String: Any]] else { return }
                 for i in draft.fresh(rows.count, all: complete) {
@@ -532,13 +534,12 @@ enum Roundtable {
                                     text: rows[i]["says"] as? String ?? "", done: complete || i < rows.count - 1))
                 }
             }
-            if let t = try? StreamParser.decodeTurn(info) {
-                for (i, row) in t.table.enumerated() {
-                    if i > 0, i >= draft.shown { try await Task.sleep(for: .seconds(1)) }   // arrived whole: still one at a time
-                    onLine(LiveLine(key: "s\(i)", role: role(row.seat), to: to(row.to), text: row.says, done: true))
-                }
+            let turn = try chair.decode(info)
+            for (i, row) in turn.table.enumerated() {
+                if i > 0, i >= draft.shown { try await Task.sleep(for: .seconds(1)) }   // arrived whole: still one at a time
+                onLine(LiveLine(key: "s\(i)", role: role(row.seat), to: to(row.to), text: row.says, done: true))
             }
-            return info
+            return turn
         }
 
         // First lap: each seat hears everyone before it. The next one starts once a line is spoken, while the speaker's
@@ -613,8 +614,8 @@ enum Roundtable {
             try Task.checkCancellation()
         }
         onEvent(.status("The chair is weighing \(proposals.count) proposals…"))
-        chair.prompt = chairPrompt(base.prompt, proposals: proposals, talk: talk)
-        return try await runner.run(chair, onEvent: onEvent)
+        let chair = chairAsk(base, seats: seats, proposals: proposals, talk: talk, history: history, said: said)
+        return try chair.decode(try await runner.run(chair.request, onEvent: onEvent))
     }
 }
 
