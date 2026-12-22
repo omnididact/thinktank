@@ -75,7 +75,7 @@ final class Thinker: ObservableObject {
     @Published var searching = false { didSet { if searching { commanding = false } } }
     @Published private(set) var local = LocalScan()   // local models found on this Mac
     @Published private(set) var providers: [ProviderStatus] = []   // every provider, found or not
-    @Published private(set) var scanned = false
+    @Published var scanned = false
     @Published var commanding = false { didSet { if commanding { searching = false } } }   // the ⌘K command bar is open
     /// The thank-you page; `afterVersion` when it's the one-time moment after the first finished version.
     @Published var support: (shown: Bool, afterVersion: Bool) = (false, false)
@@ -419,7 +419,7 @@ final class Thinker: ObservableObject {
                                 prompt: Prompt.user(current, kind, depth: deep ? .deep : .quick, lenses: lenses)
                                     + ProjectContext.section(current.context, canRead: provider == .claude)
                                     + (notes.isEmpty ? "" : "\n\nWHILE THE LAST TURN RAN, THE PERSON ADDED (their own words about the idea; use them):\n" + notes),
-                                resume: provider.resumes ? current.sessionID : nil, deep: deep,
+                                resume: provider.resumes && !table ? current.sessionID : nil, deep: deep,   // a meeting never resumes, so it isn't retried
                                 dirs: current.context.filter { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &d) && d.boolValue })
         task = Task { [weak self] in
             var req = req0
@@ -639,9 +639,11 @@ final class Thinker: ObservableObject {
 
     private func finishFailed(_ message: String?, run: Int) {
         guard run == runID else { return }
+        let met = tableLive
         error = message; task = nil; isThinking = false; isBackground = false; tableLive = false
         flushLive(); idea?.table += liveTable.filter { !$0.text.isEmpty }; liveTable = []; liveTyping = []; liveKeys = [:]
         scouts = []; resetProgress(); startedAt = nil; relayout()
+        if met { persist() }   // what was said at the table outlives the failure
     }
 
     // MARK: Decisions (one click each; the map grows from them in the background)

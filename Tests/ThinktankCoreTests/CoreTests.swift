@@ -1441,6 +1441,32 @@ final class TableAndContextTests: XCTestCase {
         XCTAssertEqual(runner.castCalls, 1)   // nobody is picked again
     }
 
+    @MainActor func testAFailedMeetingRunsOnceAndKeepsWhatWasSaid() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("ideas")
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let runner = TableRunner()
+        let t = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        t.scanned = true   // don't look for this Mac's real providers
+        t.submit("a bakery")
+        while t.isThinking { await Task.yield() }
+        XCTAssertEqual(t.idea?.sessionID, "s")
+
+        t.seatCount = 2
+        t.rename(Seat.open(0), to: "Baker"); t.rename(Seat.open(1), to: "Miller")
+        t.cast("Baker", as: ModelOption(provider: .gemini, slug: "a", name: "A"))
+        t.cast("Miller", as: ModelOption(provider: .gemini, slug: "b", name: "B"))
+        runner.requests = []; runner.failing = [t.model]   // the seats speak and reply, then the chair fails
+        t.depth = .roundtable
+        t.submit("keep it small")
+        while t.isThinking { await Task.yield() }
+
+        XCTAssertEqual(t.error, "down")
+        XCTAssertEqual(runner.requests.map(\.model), ["gemini:a", "gemini:b", "gemini:a", "gemini:b", t.model], "one meeting")
+        let reopened = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        XCTAssertEqual(reopened.ideas.first?.table.map(\.text),
+                       ["keep it small", "Opening from gemini:a", "Opening from gemini:b", "No, gemini:a disagrees.", "No, gemini:b disagrees."])
+    }
+
     func testChairVerdictSaysWhatAgreedAndWhatSplit() {
         let t = TurnResult(nodes: [NewNode(id: "a", parent: "root", kind: .option, title: "Learn from ratings", label: "Ratings"),
                                    NewNode(id: "b", parent: "root", kind: .question, title: "Which idea source?")],
