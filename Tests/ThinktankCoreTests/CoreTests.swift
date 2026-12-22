@@ -1462,6 +1462,56 @@ final class TableAndContextTests: XCTestCase {
         XCTAssertEqual(runner.castCalls, 1)   // nobody is picked again
     }
 
+    @MainActor func testAFailedMeetingRunsOnceAndKeepsWhatWasSaid() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("ideas")
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let runner = TableRunner()
+        let t = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        t.scanned = true   // don't look for this Mac's real providers
+        t.submit("a bakery")
+        while t.isThinking { await Task.yield() }
+        XCTAssertEqual(t.idea?.sessionID, "s")
+
+        t.seatCount = 2
+        t.rename(Seat.open(0), to: "Baker"); t.rename(Seat.open(1), to: "Miller")
+        t.cast("Baker", as: ModelOption(provider: .gemini, slug: "a", name: "A"))
+        t.cast("Miller", as: ModelOption(provider: .gemini, slug: "b", name: "B"))
+        runner.requests = []; runner.failing = [t.model]   // the seats speak and reply, then the chair fails
+        t.depth = .roundtable
+        t.submit("keep it small")
+        while t.isThinking { await Task.yield() }
+
+        XCTAssertEqual(t.error, "down")
+        XCTAssertEqual(runner.requests.map(\.model), ["gemini:a", "gemini:b", "gemini:a", "gemini:b", t.model], "one meeting")
+        let reopened = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        XCTAssertEqual(reopened.ideas.first?.table.map(\.text),
+                       ["keep it small", "Opening from gemini:a", "Opening from gemini:b", "No, gemini:a disagrees.", "No, gemini:b disagrees."])
+    }
+
+    /// One seat, or every seat, recast to another provider's model: that model answers, and every label says so.
+    @MainActor func testARecastSoloTableCallsTheModelTheTranscriptShows() async throws {
+        let codex = ModelOption(provider: .codex, slug: "gpt", name: "GPT", efforts: ["high"], defaultEffort: "high")
+        for count in [1, 2] {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let runner = TableRunner()
+            let t = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+            t.model = "claude-opus-5-5"
+            t.seatCount = count
+            for s in t.seats { t.cast(s.role, as: codex) }
+            t.depth = .roundtable
+            t.submit("a bakery")
+            while t.isThinking { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNil(t.error)
+            XCTAssertFalse(runner.requests.isEmpty)
+            XCTAssertEqual(Set(runner.requests.map(\.model)), [codex.id], "\(count) seat(s)")
+            XCTAssertEqual(Set(runner.requests.map(\.effort)), ["high"])
+            let spoken = (t.idea?.table ?? []).filter { $0.role != "You" }
+            XCTAssertEqual(spoken.last?.role, "Chair")
+            XCTAssertEqual(Set(spoken.map(\.model)), [codex.id])
+        }
+    }
+
     func testChairVerdictSaysWhatAgreedAndWhatSplit() {
         let t = TurnResult(nodes: [NewNode(id: "a", parent: "root", kind: .option, title: "Learn from ratings", label: "Ratings"),
                                    NewNode(id: "b", parent: "root", kind: .question, title: "Which idea source?")],

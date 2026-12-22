@@ -87,7 +87,7 @@ struct TableTranscript: View {
                             Waiting(role: s.lens, model: s.model ?? "", name: cast[s.lens]?.name ?? s.lens)
                         }
                         if speaking.isEmpty && (thinker.scouts.isEmpty || thinker.scouts.allSatisfy(\.done)) {
-                            Waiting(role: "Chair", model: thinker.model, name: thinker.liveTable.isEmpty && thinker.scouts.isEmpty ? "The table" : "Chair")
+                            Waiting(role: "Chair", model: thinker.chairModel(thinker.seats), name: thinker.liveTable.isEmpty && thinker.scouts.isEmpty ? "The table" : "Chair")
                         }
                     }
                     Color.clear.frame(height: 1).id("end")
