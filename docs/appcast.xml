@@ -3,12 +3,12 @@
     <channel>
         <title>Thinktank</title>
         <item>
-            <title>0.1.1</title>
-            <pubDate>Mon, 21 Dec 2026 18:50:59 -0500</pubDate>
-            <sparkle:version>2</sparkle:version>
-            <sparkle:shortVersionString>0.1.1</sparkle:shortVersionString>
+            <title>0.1.2</title>
+            <pubDate>Tue, 22 Dec 2026 01:07:39 -0500</pubDate>
+            <sparkle:version>3</sparkle:version>
+            <sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/omnididact/thinktank/releases/download/v0.1.1/Thinktank.zip" length="4452813" type="application/octet-stream" sparkle:edSignature="v1TwfgUu6Q7cXwJ+etXkdX87ivoejQcbGwsow5cKvlRBWJPfNH+EvxhCeQUsrJlSAIwzNaaQ2VuStD+9KsTpAg=="/>
+            <enclosure url="https://github.com/omnididact/thinktank/releases/download/v0.1.2/Thinktank.zip" length="4500158" type="application/octet-stream" sparkle:edSignature="6NSgBAo0fUuVS1IRrPdVT7mCqJcsmrZY4fMvoqx4EuCvkU+eFKcs8FpcXrBAPaBls0Ku8pyrYBTQU7MOGQT4Dw=="/>
         </item>
     </channel>
 </rss>
