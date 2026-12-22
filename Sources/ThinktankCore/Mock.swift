@@ -6,59 +6,66 @@ struct MockThinker: Thinking {
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         onEvent(.status("Reading the idea…"))
         if request.deep {
-            let lenses = request.prompt.components(separatedBy: "LENSES: ").last?.components(separatedBy: ", ") ?? ["Skeptic", "Analogy"]
-            for (i, l) in lenses.prefix(4).enumerated() { onEvent(.scoutStarted(id: "s\(i)", lens: l.trimmingCharacters(in: .whitespacesAndNewlines))) }
-            for (i, _) in lenses.prefix(4).enumerated() {
+            let lenses = request.lenses
+            for (i, l) in lenses.enumerated() { onEvent(.scoutStarted(id: "s\(i)", lens: l)) }
+            for i in lenses.indices {
                 try await Task.sleep(nanoseconds: 500_000_000)
                 onEvent(.scoutStatus(id: "s\(i)", status: "Searching: prior art"))
             }
             try await Task.sleep(nanoseconds: 700_000_000)
-            for (i, _) in lenses.prefix(4).enumerated() { onEvent(.scoutFinished(id: "s\(i)")) }
+            for i in lenses.indices { onEvent(.scoutFinished(id: "s\(i)")) }
         }
         try await Task.sleep(nanoseconds: 500_000_000)
         if let slow = ProcessInfo.processInfo.environment["THINKTANK_MOCK_SLOW"].flatMap(Double.init) {   // a free model's pace
             try await Task.sleep(nanoseconds: UInt64(slow * 1_000_000_000))
         }
 
-        if request.system == Roundtable.castSystem {
+        if request.purpose == .cast {
             let picked = Self.table.map { ["role": $0.role, "brief": $0.brief] }
             return ResultInfo(sessionID: nil, isError: false, text: "", structured: try JSONSerialization.data(withJSONObject: ["seats": picked]), cost: 0)
         }
-        if request.system == Roundtable.replySystem { return try await Self.reply(request, onEvent: onEvent) }
+        if case .reply(let role) = request.purpose { return try await Self.reply(role, onEvent: onEvent) }
+        let idea = request.ideas.first ?? Idea(title: "")
         let data: Data
-        if request.system == BridgePrompt.system || request.system == BridgePrompt.freeSystem {
+        if request.purpose == .connections {
             data = try JSONSerialization.data(withJSONObject: [
                 "profiles": ["A", "B"].map { ["idea": $0, "purpose": "Lets people act without stopping what they're doing.",
                                                   "mechanisms": ["Short commands"], "offers": ["Speed"], "needs": ["Commands people can find"]] as [String: Any] },
                 "bridges": [["question": "What if the slash-command palette served the voice assistant's need for discoverable commands?",
                              "template": "mechanism_transfer",
-                             "sources": [["idea": "A", "node": firstNode(in: request.prompt, letter: "A")],
-                                         ["idea": "B", "node": firstNode(in: request.prompt, letter: "B")]],
+                             "sources": [["idea": "A", "node": request.ideas.first?.visible.first?.id ?? "t1-n1"],
+                                         ["idea": "B", "node": request.ideas.dropFirst().first?.visible.first?.id ?? "t1-n1"]],
                              "why_it_might_work": "Both need users to find commands without memorizing them.",
                              "why_it_might_be_wrong": "Spoken commands can't be scanned like a visual list.",
                              "prior_art": [["title": "Raycast", "url": "https://www.raycast.com"]],
                              "counterexample": "Siri shortcuts are rarely discovered by voice alone.",
                              "status": "has_prior_art"]],
             ])
-        } else if request.prompt.contains("ACTION: finish") {
+        } else if case .finish? = request.kind {
             data = try JSONSerialization.data(withJSONObject: [
-                "nodes": [], "settle": Self.settle(request.prompt), "links": [], "lenses": [],
+                "nodes": [], "settle": Self.settle(idea.digest()), "links": [], "lenses": [],
                 "card": ["title": "Chat composer", "summary": "A two-line composer for support agents, with saved replies behind a slash and drafts kept in every chat.",
                          "glossary": [], "claims": [], "stage": "mock", "render_html": Demo.render],
             ])
         } else {
-            let parent = request.prompt.range(of: #"ACTION: (expand|alternatives|simplify|missing|mitigate|compare|show|steer) t\S+"#, options: .regularExpression)
-                .map { String(request.prompt[$0].split(separator: " ").last!) } ?? "root"
-            let decided = Int(request.prompt.components(separatedBy: "DECIDED NODES SO FAR: ").last?.prefix(while: \.isNumber) ?? "0") ?? 0
-            let kitchen = request.prompt.range(of: #"IDEA: [^\n]*(kitchen|Kitchen)"#, options: .regularExpression) != nil
-            let set = request.prompt.contains("ACTION: update") ? Demo.updates : kitchen ? Demo.kitchen : parent == "root" ? Demo.composer : Demo.commands
+            let parent: String = switch request.kind {
+            case .expand(let id)?, .act(let id, _)?: id
+            case .steer(_, let id?)? where idea.node(id) != nil: id
+            default: "root"
+            }
+            let decided = idea.decidedCount
+            let kitchen = idea.title.prefix { $0 != "\n" }.range(of: "[Kk]itchen", options: .regularExpression) != nil
+            let update = if case .update? = request.kind { true } else { false }
+            let set = update ? Demo.updates : kitchen ? Demo.kitchen : parent == "root" ? Demo.composer : Demo.commands
+            let digest = idea.digest()
+            let meeting = request.purpose != .turn
             // Never add what the map already has.
-            var nodes = set.enumerated().filter { request.prompt.contains("ROUNDTABLE") || !request.prompt.contains($0.element.title) }.map { i, n -> [String: Any] in
+            var nodes = set.enumerated().filter { meeting || !digest.contains($0.element.title) }.map { i, n -> [String: Any] in
                 ["id": "n\(i + 1)", "parent": parent, "kind": n.kind, "title": n.title, "label": n.label, "detail": n.detail,
                  "importance": min(5, i + 1), "lens": ["Skeptic", "User", "Analogy", "Builder"][i % 4], "choices": n.choices, "multi": false]
             }
-            if request.prompt.contains("ACTION: update") { nodes = Array(nodes.prefix(2)) }
-            if request.prompt.contains("ROUNDTABLE SEAT"), let role = Self.speaker(request.prompt)?.role {   // each seat brings its own two
+            if update { nodes = Array(nodes.prefix(2)) }
+            if case .seat(let role) = request.purpose {   // each seat brings its own two
                 let at = (Self.table.firstIndex { $0.role == role } ?? 0) * 2 % 6
                 nodes = Array(nodes[at..<(at + 2)])
             }
@@ -83,7 +90,7 @@ struct MockThinker: Thinking {
                          "render_html": decided >= 3 ? mock : wire],
             ])
         }
-        if request.system != BridgePrompt.system && request.system != BridgePrompt.freeSystem {
+        if request.purpose != .connections {
             // Stream the answer the way the CLI does with --include-partial-messages.
             onEvent(.thinkingTokens(120))
             for word in "Mapping the open questions first, then the options worth comparing.".split(separator: " ") {
@@ -95,10 +102,10 @@ struct MockThinker: Thinking {
             var text = "{\"nodes\":" + String(decoding: nodes, as: UTF8.self) + ","
                 + String(decoding: try JSONSerialization.data(withJSONObject: rest), as: UTF8.self).dropFirst()
             // The table talks first: a seat's opening line, or a solo cast's whole conversation.
-            if let speaker = Self.speaker(request.prompt), request.prompt.contains("ROUNDTABLE SEAT") {
-                let line = Self.line(Self.opening, speaker.role) ?? ("", "As the \(speaker.role), I'd test this with three real users first.")
+            if case .seat(let role) = request.purpose {
+                let line = Self.line(Self.opening, role) ?? ("", "As the \(role), I'd test this with three real users first.")
                 text = "{\"to\":" + Self.json(line.to) + ",\"says\":" + Self.json(line.says) + "," + text.dropFirst()
-            } else if request.prompt.contains("ROUNDTABLE (one model") {
+            } else if request.purpose == .chair(solo: true) {
                 let talk = (Self.opening + Self.replies).enumerated().map { i, _ -> [String: String] in
                     let role = Self.table[i % 4].role, line = Self.line(i < 4 ? Self.opening : Self.replies, role)!
                     return ["seat": role, "to": line.to, "says": line.says]
@@ -131,13 +138,6 @@ struct MockThinker: Thinking {
         return out
     }
 
-    private func firstNode(in prompt: String, letter: String) -> String {
-        guard let r = prompt.range(of: "IDEA \(letter):") else { return "t1-n1" }
-        let rest = prompt[r.upperBound...]
-        guard let line = rest.split(separator: "\n").first(where: { $0.hasPrefix("  t") }) else { return "t1-n1" }
-        return String(line.trimmingCharacters(in: .whitespaces).split(separator: " ").first ?? "t1-n1")
-    }
-
     // MARK: Roundtable
 
     /// The demo's specialists, and what each says on each lap: who it answers (a seat number, -1 the table, -2 you), then
@@ -167,12 +167,6 @@ struct MockThinker: Thinking {
         return (lap[i].0 == -1 ? "" : lap[i].0 == -2 ? "you" : names[lap[i].0], says)
     }
 
-    static func speaker(_ prompt: String) -> (name: String, role: String)? {
-        guard let m = prompt.range(of: #"You are [A-Z][a-z]+, the [^.]+\."#, options: .regularExpression) else { return nil }
-        let parts = prompt[m].dropFirst(8).dropLast().components(separatedBy: ", the ")
-        return parts.count == 2 ? (parts[0], parts[1]) : nil
-    }
-
     static func json(_ s: String) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: [s]), as: UTF8.self).dropFirst().dropLast().description }
 
     /// Streams like a provider does, in small pieces, so the table can be watched as it types.
@@ -188,8 +182,8 @@ struct MockThinker: Thinking {
         }
     }
 
-    static func reply(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
-        let line = line(replies, speaker(request.prompt)?.role ?? "") ?? ("", "Agreed, mostly.")
+    static func reply(_ role: String, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
+        let line = line(replies, role) ?? ("", "Agreed, mostly.")
         let text = String(decoding: try JSONSerialization.data(withJSONObject: ["replies": [["to": line.to, "says": line.says]]]), as: UTF8.self)
         try await Task.sleep(nanoseconds: 300_000_000)
         try await stream(text, onEvent: onEvent)

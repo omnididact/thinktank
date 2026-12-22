@@ -55,13 +55,13 @@ struct Turn {
 
     private func perform(_ runner: Thinking, report: @escaping @MainActor (Progress) -> Void) async throws -> Outcome {
         var seats = table?.seats ?? []
-        var req = request(model, effort: effort)
+        var ask = request(model, effort: effort)
         let said: String? = { switch kind { case .seed(let t), .steer(let t, _): return t; default: return nil } }()
         let topic = idea.card?.title ?? idea.title
         if table != nil, seats.contains(where: \.isOpen) {
             report(.step("Picking the right people for this…"))
             seats = try await Roundtable.fill(seats, digest: "IDEA: \(said.map { "\(topic)\n\($0)" } ?? topic)\n\n\(idea.digest())",
-                                              lenses: idea.lenses, base: req, runner: runner)
+                                              lenses: idea.lenses, base: ask.request, runner: runner)
             try Task.checkCancellation()
             report(.cast(seats))
             report(.step("The roundtable is meeting…"))
@@ -69,10 +69,10 @@ struct Turn {
         while true {
             do {
                 try Task.checkCancellation()   // replaced before it started: don't launch the CLI at all
-                let info = try await call(req, seats: seats, topic: topic, said: said, runner: runner, report: report)
-                return .success(try StreamParser.decodeTurn(info), session: table == nil ? info.sessionID : nil, seats: seats)
-            } catch ThinkError.failed(let m) where req.resume != nil && !m.isEmpty {
-                req.resume = nil   // the saved session may be gone; the prompt carries the full map. Once: nothing to resume now.
+                let info = try await call(ask.request, seats: seats, topic: topic, said: said, runner: runner, report: report)
+                return .success(try ask.decode(info), session: table == nil ? info.sessionID : nil, seats: seats)
+            } catch ThinkError.failed(let m) where ask.request.resume != nil && !m.isEmpty {
+                ask.request.resume = nil   // the saved session may be gone; the prompt carries the full map. Once: nothing to resume now.
             }
         }
     }
@@ -89,14 +89,16 @@ struct Turn {
         }, onEvent: onEvent)
     }
 
-    private func request(_ model: String, effort: String) -> ThinkRequest {
+    private func request(_ model: String, effort: String) -> Ask<TurnResult> {
         let provider = Provider.parse(model).provider
         let added = notes.map { "- \($0.question) \($0.answer)" }.joined(separator: "\n")
-        return ThinkRequest(model: model, effort: effort,
+        let request = ThinkRequest(ideas: [idea], kind: kind, lenses: Array((lenses.isEmpty ? Prompt.defaultLenses : lenses).prefix(4)),
+                            model: model, effort: effort,
                             prompt: Prompt.user(idea, kind, depth: deep ? .deep : .quick, lenses: lenses)
                                 + ProjectContext.section(idea.context, canRead: provider.readsFiles)
                                 + (added.isEmpty ? "" : "\n\nWHILE THE LAST TURN RAN, THE PERSON ADDED (their own words about the idea; use them):\n" + added),
                             resume: provider.resumes && table == nil ? idea.sessionID : nil, deep: deep,   // a meeting never resumes, so it isn't retried
                             dirs: idea.context.filter { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &d) && d.boolValue })
+        return Ask(request: request, decode: StreamParser.decodeTurn)   // a meeting's chair is read the same way
     }
 }

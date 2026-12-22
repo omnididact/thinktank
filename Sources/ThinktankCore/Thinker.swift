@@ -789,16 +789,15 @@ final class Thinker: ObservableObject {
                     guard s.runID == id else { return }
                     if let why = s.noFreeModel { s.finishFailed(why); return }
                 }
-                guard let req = self.map({ s in
-                    ThinkRequest(model: s.model, effort: s.efforts.contains(s.effort) ? s.effort : "", prompt: BridgePrompt.user(chosen),
-                                 system: BridgePrompt.system, schema: BridgePrompt.schema)
+                guard let ask = self.map({ s in
+                    BridgePrompt.ask(chosen, model: s.model, effort: s.efforts.contains(s.effort) ? s.effort : "")
                 }) else { return }
                 try Task.checkCancellation()
                 guard let runner = self?.runner else { return }
-                let info = try await runner.run(req) { e in Task { @MainActor in if self?.runID == id { self?.handle(e) } } }
-                let result = try StreamParser.decode(BridgeResult.self, info)
+                let info = try await runner.run(ask.request) { e in Task { @MainActor in if self?.runID == id { self?.handle(e) } } }
+                let result = try ask.decode(info)
                 guard self?.runID == id else { return }
-                self?.finishBridges(BridgePrompt.bridges(from: result, ideas: chosen))
+                self?.finishBridges(result)
             } catch {
                 guard let self, self.runID == id else { return }
                 self.finishFailed(error is CancellationError ? nil : error.localizedDescription)

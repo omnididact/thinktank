@@ -1,6 +1,26 @@
 import Foundation
 
+/// What a request is for. Only the app reads it (the mock answers by it); no provider sends it.
+enum Purpose: Equatable {
+    case turn
+    case cast
+    case seat(role: String)
+    case reply(role: String)
+    case chair(solo: Bool)   // solo: one model holds the whole table, then chairs it
+    case connections
+}
+
+/// One request and how its answer is read, built together so the two can't drift apart.
+struct Ask<Answer> {
+    var request: ThinkRequest
+    let decode: (ResultInfo) throws -> Answer
+}
+
 struct ThinkRequest {
+    var purpose = Purpose.turn
+    var ideas: [Idea] = []    // what it is about, as data: the turn's idea, or the ideas to connect
+    var kind: TurnKind?       // the turn's action, also on the seat and chair calls of a meeting
+    var lenses: [String] = [] // one per scout when `deep`
     var model: String
     var effort: String
     var prompt: String

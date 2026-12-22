@@ -20,6 +20,8 @@ One turn goes like this:
    (`Idea.digest`), the action (`Prompt.user`), and any attached project files (`ProjectContext`).
 2. **`RoutingRunner`** sends it to the provider named in the model id. Each provider is one type conforming to
    `Thinking`: `ClaudeCLI`, `CodexRunner`, `GeminiRunner`, `OpenCodeRunner` and `LocalRunner`. `MockThinker` is the offline one.
+   Each request carries its `purpose` (turn, cast, seat, reply, chair or connections), which the mock answers by, so
+   rewording a prompt can't break it. An `Ask` pairs a request with how its answer is read.
 3. Output streams back as `StreamEvent`s. `DraftParser` reads finished nodes out of the half-written JSON, so they appear live.
 4. The final JSON decodes to a `TurnResult`, and `Idea.merge` adds it to the map. The model only ever adds nodes; what
    the person decided is never overwritten.

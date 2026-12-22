@@ -56,11 +56,9 @@ enum Roundtable {
     /// Fills the open seats with specialists picked for the idea. If that call fails, the suggested angles sit in.
     static func fill(_ seats: [Seat], digest: String, lenses: [String], base: ThinkRequest, runner: Thinking) async throws -> [Seat] {
         guard seats.contains(where: \.isOpen) else { return seats }
-        struct Cast: Decodable { var seats: [CastRole] }
-        var r = base
-        r.system = castSystem; r.schema = castSchema; r.prompt = castPrompt(digest, seats: seats); r.resume = nil; r.deep = false; r.dirs = []
+        let ask = castAsk(base, digest: digest, seats: seats)
         var picked: [CastRole] = []
-        do { picked = try StreamParser.decode(Cast.self, try await runner.run(r) { _ in }).seats } catch { try Task.checkCancellation() }
+        do { picked = try ask.decode(try await runner.run(ask.request) { _ in }) } catch { try Task.checkCancellation() }
         picked += cast(for: lenses, count: seats.count).map { CastRole(role: $0) }
         picked += (0..<seats.count).map { CastRole(role: "Generalist \($0 + 1)") }   // more seats than names
         var out = seats
@@ -74,6 +72,14 @@ enum Roundtable {
             }
         }
         return out
+    }
+
+    private static func castAsk(_ base: ThinkRequest, digest: String, seats: [Seat]) -> Ask<[CastRole]> {
+        struct Cast: Decodable { var seats: [CastRole] }
+        var r = base
+        r.purpose = .cast; r.system = castSystem; r.schema = castSchema; r.prompt = castPrompt(digest, seats: seats)
+        r.resume = nil; r.deep = false; r.dirs = []
+        return Ask(request: r) { try StreamParser.decode(Cast.self, $0).seats }
     }
 
     /// The stand-in table when nobody could be picked: the angles suggested for this idea, padded with the defaults.
@@ -468,7 +474,33 @@ enum Roundtable {
         }
     }
 
-    private struct Replies: Decodable { struct Reply: Decodable { var to: String?; var says: String }; var replies: [Reply] }
+    private struct Reply: Decodable { var to: String?; var says: String }
+
+    /// A seat's first turn: its line, then the nodes it proposes.
+    private static func seatAsk(_ base: ThinkRequest, _ seat: Seat, seats: [Seat], talk: [String], history: String, said: String?) -> Ask<TurnResult> {
+        var r = base
+        r.purpose = .seat(role: seat.role); r.model = seat.model; r.effort = seat.effort; r.resume = nil; r.deep = false
+        r.prompt = seatPrompt(base.prompt, seat: seat, seats: seats, talk: talk, history: history, said: said)
+        r.schema = seatSchema
+        return Ask(request: r, decode: StreamParser.decodeTurn)
+    }
+
+    private static func replyAsk(_ base: ThinkRequest, _ seat: Seat, seats: [Seat], topic: String, talk: [String],
+                                 history: String, said: String?) -> Ask<[Reply]> {
+        struct Replies: Decodable { var replies: [Reply] }
+        var r = base
+        r.purpose = .reply(role: seat.role); r.model = seat.model; r.effort = seat.effort; r.resume = nil; r.deep = false; r.dirs = []
+        r.system = replySystem; r.schema = replySchema
+        r.prompt = replyPrompt(topic: topic, seat: seat, seats: seats, talk: talk, history: history, said: said)
+        return Ask(request: r) { try StreamParser.decode(Replies.self, $0).replies }
+    }
+
+    /// The chair's answer is the meeting's turn, so whoever asked for the turn decodes it.
+    private static func chairRequest(_ base: ThinkRequest, solo: Bool) -> ThinkRequest {
+        var r = base
+        r.purpose = .chair(solo: solo); r.resume = nil; r.deep = false
+        return r
+    }
 
     /// One round, live. A solo cast is one call that writes the conversation, then the nodes. A mixed table
     /// takes turns: one lap where each seat hears everyone before it and answers, a second lap of replies (crosstalk),
@@ -479,8 +511,7 @@ enum Roundtable {
                     onLine: @escaping @Sendable (LiveLine) -> Void,
                     onSeat: @escaping @Sendable (String, SeatState) -> Void,
                     onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
-        var chair = base
-        chair.resume = nil; chair.deep = false
+        var chair = chairRequest(base, solo: isSolo(seats))
         @Sendable func role(_ raw: Any?) -> String {
             let r = raw as? String ?? ""
             return seats.first { $0.role.caseInsensitiveCompare(r) == .orderedSame }?.role ?? r
@@ -520,18 +551,14 @@ enum Roundtable {
         let proposals = await withTaskGroup(of: (Int, TurnResult?).self) { group in
             for (i, seat) in seats.enumerated() {
                 if Task.isCancelled { break }
-                var r = base
-                r.model = seat.model; r.effort = seat.effort; r.resume = nil; r.deep = false
-                r.prompt = seatPrompt(base.prompt, seat: seat, seats: seats, talk: talk, history: history, said: said)
-                r.schema = seatSchema
-                let request = r
+                let ask = seatAsk(base, seat, seats: seats, talk: talk, history: history, said: said)
                 let (turn, floor) = AsyncStream.makeStream(of: String.self)   // the line this seat spoke, then the floor is free
                 group.addTask {
                     defer { floor.finish() }
                     onSeat(seat.role, .thinking)
                     let draft = LiveDraft()
                     do {
-                        let t = try StreamParser.decodeTurn(try await runner.run(request) { e in
+                        let t = try ask.decode(try await runner.run(ask.request) { e in
                             guard let (d, complete) = draft.feed(e, until: "nodes"), let says = d["says"] as? String, !says.isEmpty else { return }
                             onLine(LiveLine(key: "o-\(seat.role)", role: seat.role, to: to(d["to"]), text: says, done: complete))
                             if complete { floor.yield(spoken(seat, to(d["to"]), says)); floor.finish() }
@@ -563,21 +590,18 @@ enum Roundtable {
             for seat in speakers {
                 try Task.checkCancellation()
                 onSeat(seat.role, .replying)
-                var r = base
-                r.model = seat.model; r.effort = seat.effort; r.resume = nil; r.deep = false; r.dirs = []
-                r.system = replySystem; r.schema = replySchema
-                r.prompt = replyPrompt(topic: topic, seat: seat, seats: seats, talk: talk, history: history, said: said)
+                let ask = replyAsk(base, seat, seats: seats, topic: topic, talk: talk, history: history, said: said)
                 let draft = LiveDraft()
                 let key = "x-\(seat.role)-"
                 do {
-                    let info = try await runner.run(r) { e in
+                    let info = try await runner.run(ask.request) { e in
                         guard let (d, complete) = draft.feed(e, until: nil), let rows = d["replies"] as? [[String: Any]] else { return }
                         for j in draft.fresh(rows.count, all: complete) {
                             onLine(LiveLine(key: key + "\(j)", role: seat.role, to: to(rows[j]["to"]),
                                             text: rows[j]["says"] as? String ?? "", done: complete || j < rows.count - 1))
                         }
                     }
-                    for (j, row) in try StreamParser.decode(Replies.self, info).replies.prefix(2).enumerated() {
+                    for (j, row) in try ask.decode(info).prefix(2).enumerated() {
                         onLine(LiveLine(key: key + "\(j)", role: seat.role, to: to(row.to), text: row.says, done: true))
                         talk.append(spoken(seat, to(row.to), row.says))
                     }

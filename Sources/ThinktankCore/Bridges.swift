@@ -153,6 +153,12 @@ enum BridgePrompt {
         }.joined(separator: "\n\n") + "\n\nFind what lies between these ideas."
     }
 
+    static func ask(_ ideas: [Idea], model: String, effort: String) -> Ask<(bridges: [Bridge], profiles: [UUID: IdeaProfile])> {
+        let request = ThinkRequest(purpose: .connections, ideas: ideas, model: model, effort: effort,
+                                   prompt: user(ideas), system: system, schema: schema)
+        return Ask(request: request) { bridges(from: try StreamParser.decode(BridgeResult.self, $0), ideas: ideas) }
+    }
+
     /// Converts model output to bridges, discarding anything without provenance in two ideas.
     static func bridges(from r: BridgeResult, ideas: [Idea]) -> (bridges: [Bridge], profiles: [UUID: IdeaProfile]) {
         let map = Dictionary(uniqueKeysWithValues: zip(letters(ideas.count), ideas))
