@@ -747,7 +747,7 @@ final class ThinkerTests: XCTestCase {
         t.submit("idea one"); await settle(t)
         t.newIdea(); t.submit("idea two"); await settle(t)
         t.findBridges(between: t.ideas.map(\.id)); await settle(t)
-        XCTAssertEqual(r.calls[2].schema, BridgePrompt.schema)
+        XCTAssertEqual(r.calls[2].purpose, .connections)
         XCTAssertEqual(t.territory.bridges.count, 1)
         t.spinOut(t.territory.bridges[0]); await settle(t)
         XCTAssertEqual(t.idea?.origin, "What if?")
@@ -1008,7 +1008,6 @@ final class CompletionTests: XCTestCase {
         XCTAssertTrue(Prompt.schema.contains("\"settle\""))
         let i = idea()
         XCTAssertTrue(Prompt.user(i, .finish("t1-q")).contains("Add NO nodes"))
-        XCTAssertTrue(MockThinker.settle(Prompt.user(i, .finish(nil))).count >= 3)
     }
 }
 
@@ -1230,20 +1229,21 @@ final class TableRunner: Thinking, @unchecked Sendable {
     var atChair: (@Sendable () async throws -> Void)?
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         lock.lock(); requests.append(request); lock.unlock()
-        if request.prompt.contains("ROUNDTABLE CHAIR") { try await atChair?() }
+        if request.purpose == .chair(solo: false) { try await atChair?() }
         if failing.contains(request.model) { throw ThinkError.failed("down") }
         var text: String
-        if request.system == Roundtable.replySystem {
+        if case .reply = request.purpose {
             text = #"{"replies":[{"to":"Vera","says":"No, \#(request.model) disagrees."}]}"#
         } else {
-            let isChair = request.prompt.contains("ROUNDTABLE CHAIR") || request.prompt.contains("ROUNDTABLE (one model")
+            var isChair = false
+            if case .chair = request.purpose { isChair = true }
             var t = TurnResult(nodes: [NewNode(id: "n1", parent: "root", kind: isChair ? verdict : .option,
                                                title: isChair ? "Which idea source?" : "From \(request.model)")],
                                card: Card(title: "T", summary: ""))
-            if request.prompt.contains("ROUNDTABLE (one model") {
+            if request.purpose == .chair(solo: true) {
                 t.table = [SeatSays(seat: "skeptic", to: "\"\"", says: "Who asked for this?"), SeatSays(seat: "Builder", to: "Vera", says: "Users did.")]
             }
-            if request.prompt.contains("ROUNDTABLE SEAT") { t.says = "Opening from \(request.model)" }
+            if case .seat = request.purpose { t.says = "Opening from \(request.model)" }
             text = String(decoding: try JSONEncoder().encode(t), as: UTF8.self)
             // The talk goes first, as the schemas ask.
             for key in ["says", "table"] {
@@ -1284,7 +1284,7 @@ final class MeetingRunner: Thinking, @unchecked Sendable {
     var castCalls: Int { lock.withLock { casts } }
     init(picks: [String]) { self.picks = picks }
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
-        guard request.system == Roundtable.castSystem else { return try await table.run(request, onEvent: onEvent) }
+        guard request.purpose == .cast else { return try await table.run(request, onEvent: onEvent) }
         let pick = lock.withLock { casts += 1; return picks.removeFirst() }
         return try await CastRunner(roles: [pick]).run(request, onEvent: onEvent)
     }
