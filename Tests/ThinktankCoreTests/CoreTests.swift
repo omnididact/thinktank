@@ -1467,6 +1467,30 @@ final class TableAndContextTests: XCTestCase {
                        ["keep it small", "Opening from gemini:a", "Opening from gemini:b", "No, gemini:a disagrees.", "No, gemini:b disagrees."])
     }
 
+    /// One seat, or every seat, recast to another provider's model: that model answers, and every label says so.
+    @MainActor func testARecastSoloTableCallsTheModelTheTranscriptShows() async throws {
+        let codex = ModelOption(provider: .codex, slug: "gpt", name: "GPT", efforts: ["high"], defaultEffort: "high")
+        for count in [1, 2] {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let runner = TableRunner()
+            let t = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+            t.model = "claude-opus-5-5"
+            t.seatCount = count
+            for s in t.seats { t.cast(s.role, as: codex) }
+            t.depth = .roundtable
+            t.submit("a bakery")
+            while t.isThinking { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNil(t.error)
+            XCTAssertFalse(runner.requests.isEmpty)
+            XCTAssertEqual(Set(runner.requests.map(\.model)), [codex.id], "\(count) seat(s)")
+            XCTAssertEqual(Set(runner.requests.map(\.effort)), ["high"])
+            let spoken = (t.idea?.table ?? []).filter { $0.role != "You" }
+            XCTAssertEqual(spoken.last?.role, "Chair")
+            XCTAssertEqual(Set(spoken.map(\.model)), [codex.id])
+        }
+    }
+
     func testChairVerdictSaysWhatAgreedAndWhatSplit() {
         let t = TurnResult(nodes: [NewNode(id: "a", parent: "root", kind: .option, title: "Learn from ratings", label: "Ratings"),
                                    NewNode(id: "b", parent: "root", kind: .question, title: "Which idea source?")],

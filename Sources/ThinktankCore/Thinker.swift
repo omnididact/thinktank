@@ -213,6 +213,14 @@ final class Thinker: ObservableObject {
         }
     }
 
+    /// Who chairs this table: a solo table is one call on its seats' model; a mixed one is chaired by the picked model.
+    func chairModel(_ seats: [Seat]) -> String { Roundtable.isSolo(seats) ? seats.first?.model ?? model : model }
+    /// The picked effort belongs to the picked model; a recast solo table brings its own.
+    private func chairEffort(_ seats: [Seat]) -> String {
+        if let s = seats.first, chairModel(seats) != model { return s.effort }
+        return efforts.contains(effort) ? effort : ""
+    }
+
     /// Give a seat a different specialty (it keeps its model).
     func rename(_ role: String, to new: String) {
         let t = new.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -393,6 +401,7 @@ final class Thinker: ObservableObject {
         tableRound = continuing ? tableRound + 1 : (table ? 1 : 0)
         if table { refreshSeats() }
         let seats0 = self.seats
+        let called = table ? chairModel(seats0) : model
         let talk = crosstalk
         let round = (current.table.map(\.round).max() ?? 0) + 1
         tableLive = table
@@ -407,20 +416,25 @@ final class Thinker: ObservableObject {
         error = nil; scouts = []; resetProgress()
         isThinking = true; isBackground = background
         step(background ? "Updating from your choices…"
-             : table ? (Roundtable.isSolo(seats) ? "The roundtable is meeting in \(provider.name)…" : "\(seats.count) seats taking turns…")
+             : table ? (Roundtable.isSolo(seats) ? "The roundtable is meeting in \(Provider.parse(called).provider.name)…" : "\(seats.count) seats taking turns…")
              : "Asking \(provider.name)…")
         if table { seatScouts(seats0) }
-        timingKey = background ? nil : (table ? "table:" : "") + model
+        timingKey = background ? nil : (table ? "table:" : "") + called
         let notes = waitNotes.map { "- \($0.question) \($0.answer)" }.joined(separator: "\n")
         waitNotes = []
         let cause = Self.cause(of: kind, in: current, background: background)
         let addNodes: Bool = { if case .finish = kind { return false }; return true }()
-        let req0 = ThinkRequest(model: model, effort: efforts.contains(effort) ? effort : "",
+        let lenses = self.lenses
+        func request(_ model: String, effort: String) -> ThinkRequest {
+            let provider = Provider.parse(model).provider
+            return ThinkRequest(model: model, effort: effort,
                                 prompt: Prompt.user(current, kind, depth: deep ? .deep : .quick, lenses: lenses)
                                     + ProjectContext.section(current.context, canRead: provider == .claude)
                                     + (notes.isEmpty ? "" : "\n\nWHILE THE LAST TURN RAN, THE PERSON ADDED (their own words about the idea; use them):\n" + notes),
                                 resume: provider.resumes && !table ? current.sessionID : nil, deep: deep,   // a meeting never resumes, so it isn't retried
                                 dirs: current.context.filter { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &d) && d.boolValue })
+        }
+        let req0 = request(called, effort: table ? chairEffort(seats0) : efforts.contains(effort) ? effort : "")
         task = Task { [weak self] in
             var req = req0
             var attempt = 0
@@ -431,6 +445,7 @@ final class Thinker: ObservableObject {
                 await s.scanProviders()
                 guard s.runID == id else { return }
                 seats = s.seats; s.seatScouts(seats)
+                if s.chairModel(seats) != req.model { req = request(s.chairModel(seats), effort: s.chairEffort(seats)) }   // the scan reseated the table
                 s.step("The roundtable is meeting…")
             }
             if table, let s = self, seats.contains(where: \.isOpen) {
@@ -513,7 +528,7 @@ final class Thinker: ObservableObject {
                 table[i].text = l.text; table[i].to = l.to
                 if l.done { typing.remove(id) } else { typing.insert(id) }
             } else {
-                let m = TableMessage(round: round, role: l.role, model: seats.first { $0.role == l.role }?.model ?? model,
+                let m = TableMessage(round: round, role: l.role, model: seats.first { $0.role == l.role }?.model ?? chairModel(seats),
                                      text: l.text, name: cast[l.role]?.name, to: l.to)
                 liveKeys[l.key] = m.id; table.append(m)
                 if !l.done { typing.insert(m.id) }
@@ -535,7 +550,7 @@ final class Thinker: ObservableObject {
             }
         }
         idea?.table += lines.filter { !$0.text.isEmpty }
-        idea?.table.append(TableMessage(round: round, role: "Chair", model: model, text: Roundtable.verdict(turn)))
+        idea?.table.append(TableMessage(round: round, role: "Chair", model: chairModel(seats), text: Roundtable.verdict(turn)))
         liveTable = []; liveTyping = []; liveKeys = [:]
     }
 
