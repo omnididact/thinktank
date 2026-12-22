@@ -1297,6 +1297,83 @@ final class RoundtableTests: XCTestCase {
     }
 }
 
+/// "Free models only", driven the way the app drives it: real provider detection over stand-in CLIs, a recording runner.
+@MainActor
+final class FreeOnlyTests: XCTestCase {
+    private var dir: URL!
+    private let runner = TableRunner()
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try cli("claude", #"echo '{"loggedIn":true}'"#)
+        try cli("gemini", "true"); setenv("GEMINI_API_KEY", "test", 1)
+        try cli("codex", "exit 1")
+        try cli("opencode", "echo openrouter/some/paid-model")
+    }
+    override func tearDown() async throws {
+        for n in ["THINKTANK_CLAUDE", "THINKTANK_GEMINI", "THINKTANK_CODEX", "THINKTANK_OPENCODE", "GEMINI_API_KEY"] { unsetenv(n) }
+        try? FileManager.default.removeItem(at: dir)
+    }
+    private func cli(_ name: String, _ body: String) throws {
+        let f = dir.appendingPathComponent(name)
+        try "#!/bin/sh\n\(body)\n".write(to: f, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path)
+        setenv("THINKTANK_\(name.uppercased())", f.path, 1)
+    }
+    /// The setting was left on, with a paid model picked.
+    private func thinker() -> Thinker {
+        let d = UserDefaults(suiteName: UUID().uuidString)!
+        d.set(true, forKey: "freeOnly"); d.set("claude-opus-5-5", forKey: "model")
+        return Thinker(runner: runner, store: IdeaStore(dir: dir.appendingPathComponent("ideas")), defaults: d)
+    }
+    private func settle(_ t: Thinker) async throws { while t.isThinking { try await Task.sleep(nanoseconds: 5_000_000) } }
+
+    func testNoFreeModelMeansNoRoundtableAndAReason() async throws {
+        let t = thinker()
+        await t.scanProviders()
+        XCTAssertGreaterThanOrEqual(t.readyProviders.count, 2, "paid providers are there to be tempted by")
+        XCTAssertEqual(t.seats.map(\.model), [], "nobody paid is seated")
+        t.depth = .roundtable
+        t.submit("a chat composer"); try await settle(t)
+        XCTAssertEqual(runner.requests.map(\.model), [])
+        XCTAssertTrue(t.error?.contains("free model") ?? false, "says why nothing ran")
+    }
+
+    func testNoFreeModelStopsSingleTurnsAndBridgesEvenBeforeTheFirstScan() async throws {
+        let t = thinker()
+        t.submit("a chat composer"); try await settle(t)   // sent before any provider was looked for
+        XCTAssertTrue(t.error?.contains("free model") ?? false)
+        t.error = nil
+        t.submit("make it smaller"); try await settle(t)
+        XCTAssertTrue(t.error?.contains("free model") ?? false)
+
+        let early = thinker()
+        for title in ["One", "Two"] { early.importIdea(try IdeaStore().encode(Idea(title: title))) }
+        for _ in 0..<2 {   // before the scan, then after it
+            early.error = nil
+            early.findBridges(between: early.ideas.map(\.id)); try await settle(early)
+            XCTAssertTrue(early.error?.contains("free model") ?? false)
+        }
+        XCTAssertEqual(runner.requests.map(\.model), [])
+    }
+
+    func testAPaidModelLeftPickedGivesWayToAFreeOneForEveryCall() async throws {
+        try cli("opencode", "echo opencode/big-pickle")
+        for depth in [Depth.quick, .roundtable] {
+            let t = thinker()
+            t.depth = depth
+            t.submit("a chat composer"); try await settle(t)
+            XCTAssertNil(t.error)
+            t.model = "claude-opus-5-5"   // setup can still pick a paid model
+            t.submit("make it smaller"); try await settle(t)
+            t.freeOnly = false
+            XCTAssertEqual(t.model, "claude-opus-5-5", "the person's model comes back")
+        }
+        XCTAssertEqual(Set(runner.requests.map(\.model)), ["opencode:opencode/big-pickle"])
+    }
+}
+
 final class HandoffTests: XCTestCase {
     func testPromptTurnsTheMapIntoInstructions() {
         var idea = Idea(title: "Date night")
