@@ -458,7 +458,7 @@ enum Roundtable {
 /// Follows one call's structured output as it streams, so a field can be read before the call ends.
 final class LiveDraft: @unchecked Sendable {
     private let lock = NSLock()
-    private var json = "", index: Int?, closed = false
+    private var json = "", closed = false
     private(set) var shown = 0   // rows reported so far
 
     /// Feeds one event. Returns the JSON so far, parsed, and whether the field being followed is complete (the next
@@ -466,10 +466,10 @@ final class LiveDraft: @unchecked Sendable {
     func feed(_ e: StreamEvent, until stop: String?) -> ([String: Any], Bool)? {
         lock.lock(); defer { lock.unlock() }
         switch e {
-        case .blockStart(let i, let tool):
-            if tool == "StructuredOutput" { index = i; json = "" }
+        case .answerStarted:
+            json = ""
             return nil
-        case .inputDelta(let i, let chunk) where i == index && !closed:
+        case .answer(let chunk) where !closed:
             json += chunk
             if let stop, json.contains("\"\(stop)\"") { closed = true }
             return DraftParser.partial(json).map { ($0, closed) }

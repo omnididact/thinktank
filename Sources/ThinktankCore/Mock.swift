@@ -177,13 +177,13 @@ struct MockThinker: Thinking {
 
     /// Streams like a provider does, in small pieces, so the table can be watched as it types.
     static func stream(_ text: String, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws {
-        onEvent(.blockStart(index: 1, tool: "StructuredOutput"))
+        onEvent(.answerStarted)
         let talkEnds = text.range(of: #""nodes""#)?.lowerBound ?? text.endIndex
         var i = text.startIndex
         while i < text.endIndex {
             let size = i < talkEnds ? 7 : 90
             let j = text.index(i, offsetBy: size, limitedBy: text.endIndex) ?? text.endIndex
-            onEvent(.inputDelta(index: 1, json: String(text[i..<j]))); i = j
+            onEvent(.answer(String(text[i..<j]))); i = j
             try await Task.sleep(nanoseconds: i < talkEnds ? 45_000_000 : 70_000_000)
         }
     }

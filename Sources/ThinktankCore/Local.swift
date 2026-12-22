@@ -181,21 +181,20 @@ struct LocalRunner: Thinking {
             let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
             throw ThinkError.failed("\(provider.label): " + (obj.flatMap(Self.error) ?? "HTTP \(http.statusCode)"))
         }
-        // Same events the CLI's structured output produces, so the map fills in live as nodes are written.
-        onEvent(.blockStart(index: 0, tool: "StructuredOutput"))
+        onEvent(.answerStarted)
         var text = ""
         for try await line in bytes.lines {
             try Task.checkCancellation()
             switch Self.chunk(line, provider: provider) {
-            case .success(let piece)?: text += piece; onEvent(.inputDelta(index: 0, json: piece))
+            case .success(let piece)?: text += piece; onEvent(.answer(piece))
             case .failure(let e)?: throw e
             case nil: break
             }
         }
-        guard let data = text.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) != nil else {
+        guard let result = ResultInfo(answer: text) else {
             throw ThinkError.badOutput("the local model's reply wasn't complete JSON. A larger model, or a shorter idea, may help.")
         }
-        return ResultInfo(sessionID: nil, isError: false, text: text, structured: data, cost: nil)
+        return result
     }
 }
 

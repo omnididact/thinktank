@@ -14,17 +14,20 @@ enum StreamEvent: Equatable {
     case scoutStatus(id: String, status: String)
     case scoutFinished(id: String)
     case result(ResultInfo)
-    // Live progress from the main thread (needs --include-partial-messages).
-    case blockStart(index: Int, tool: String?)   // tool name for tool_use blocks, nil for text/thinking
-    case inputDelta(index: Int, json: String)    // a piece of a tool call's input as it is written
+    // Live progress from the main thread.
+    case answerStarted                           // the turn's JSON answer begins; anything heard of one before is void
+    case answer(String)                          // the next piece of it
     case textDelta(String)                       // the model's own words as it writes them
     case thinkingTokens(Int)                     // thinking is hidden; its size so far isn't
 }
 
 /// Parses one line of `claude -p --output-format stream-json --verbose`.
 /// Subagent ("scout") traffic carries `parent_tool_use_id` = the Agent tool_use id that launched it.
-enum StreamParser {
-    static func parse(_ line: String) -> [StreamEvent] {
+struct StreamParser {
+    /// The content block the answer is being written into: Claude gives it as the StructuredOutput tool's input.
+    private var answerBlock: Int?
+
+    mutating func parse(_ line: String) -> [StreamEvent] {
         guard let data = line.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = obj["type"] as? String else { return [] }
@@ -47,11 +50,14 @@ enum StreamParser {
             guard parent == nil, let ev = obj["event"] as? [String: Any], let et = ev["type"] as? String,
                   let index = ev["index"] as? Int else { return [] }
             if et == "content_block_start", let block = ev["content_block"] as? [String: Any] {
-                return [.blockStart(index: index, tool: block["type"] as? String == "tool_use" ? block["name"] as? String : nil)]
+                let tool = block["type"] as? String == "tool_use" ? block["name"] as? String : nil
+                if tool == "StructuredOutput" { answerBlock = index; return [.answerStarted] }
+                if index == answerBlock { answerBlock = nil }
+                return tool.flatMap { ["WebSearch", "WebFetch"].contains($0) ? [.status(Self.describe(tool: $0, input: [:]))] : nil } ?? []
             }
             if et == "content_block_delta", let d = ev["delta"] as? [String: Any] {
                 switch d["type"] as? String {
-                case "input_json_delta": return (d["partial_json"] as? String).map { [.inputDelta(index: index, json: $0)] } ?? []
+                case "input_json_delta": return index == answerBlock ? (d["partial_json"] as? String).map { [.answer($0)] } ?? [] : []
                 case "text_delta": return (d["text"] as? String).map { [.textDelta($0)] } ?? []
                 default: return []
                 }
@@ -84,7 +90,7 @@ enum StreamParser {
                 if let p = parent {
                     switch kind {
                     case "tool_use":
-                        out.append(.scoutStatus(id: p, status: describe(tool: block["name"] as? String ?? "", input: block["input"] as? [String: Any] ?? [:])))
+                        out.append(.scoutStatus(id: p, status: Self.describe(tool: block["name"] as? String ?? "", input: block["input"] as? [String: Any] ?? [:])))
                     case "text": out.append(.scoutStatus(id: p, status: "Reporting back…"))
                     default: break
                     }
@@ -95,9 +101,9 @@ enum StreamParser {
                     let name = block["name"] as? String ?? ""
                     let input = block["input"] as? [String: Any] ?? [:]
                     if name == "Agent" || name == "Task", let id = block["id"] as? String {
-                        out.append(.scoutStarted(id: id, lens: lens(from: input["description"] as? String ?? "Scout")))
+                        out.append(.scoutStarted(id: id, lens: Self.lens(from: input["description"] as? String ?? "Scout")))
                     } else {
-                        out.append(.status(describe(tool: name, input: input)))
+                        out.append(.status(Self.describe(tool: name, input: input)))
                     }
                 case "thinking": out.append(.status("Thinking…"))
                 default: break
