@@ -1670,3 +1670,14 @@ final class Lines: @unchecked Sendable {
     func add(_ l: Roundtable.LiveLine) { lock.lock(); items.append(l); lock.unlock() }
     var all: [Roundtable.LiveLine] { lock.lock(); defer { lock.unlock() }; return items }
 }
+
+final class NodeActionTests: XCTestCase {
+    func testAChoiceTheAIMadeCanBeKeptWhateverTheKind() {
+        var idea = Idea(title: "t")
+        var q = ThoughtNode(id: "q", parent: nil, kind: .question, title: "Who?", detail: "", turn: 1)
+        q.answer = "Me"; q.byAI = true
+        idea.nodes = [q]
+        XCTAssertEqual(idea.actions(for: "q"), [.affirm, .reject, .expand, .act(.alternatives), .act(.simplify),
+                                                .act(.missing), .act(.show), .archive])
+    }
+}

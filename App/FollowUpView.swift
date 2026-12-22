@@ -164,7 +164,7 @@ private struct NodeCard: View {
                 Text(i.message).font(.tt(Theme.small)).foregroundStyle(i.kind == .conflict ? Theme.conflict : Theme.needs)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if node.byAI {
+            if can.contains(.reject) {
                 aiChoice
             } else {
                 decision
@@ -181,6 +181,8 @@ private struct NodeCard: View {
         .dockSection()
     }
 
+    private var can: [NodeAction] { thinker.idea?.actions(for: node.id) ?? [] }
+
     /// The AI settled this for you; it stays unfinished until you keep it or change it.
     private var aiChoice: some View {
         VStack(alignment: .leading, spacing: Theme.s - 2) {
@@ -195,23 +197,21 @@ private struct NodeCard: View {
     }
 
     @ViewBuilder private var decision: some View {
-        switch node.kind {
-        case .question, .term:
-            if let a = node.answer {
-                HStack {
-                    Label(a, systemImage: "checkmark").font(.tt(Theme.body, .medium)).foregroundStyle(Theme.done)
-                    Spacer()
-                    Button("Change") { thinker.answer(node.id, nil) }.buttonStyle(.plain).font(.tt(Theme.small)).foregroundStyle(.secondary)
-                }
-            } else {
-                Answers(node: node)
+        if can.contains(.choose) {
+            Answers(node: node)
+        } else if can.contains(.clearAnswer), let a = node.answer {
+            HStack {
+                Label(a, systemImage: "checkmark").font(.tt(Theme.body, .medium)).foregroundStyle(Theme.done)
+                Spacer()
+                Button("Change") { thinker.answer(node.id, nil) }.buttonStyle(.plain).font(.tt(Theme.small)).foregroundStyle(.secondary)
             }
-        case .option:
-            buttons(node.state == .kept ? "Unpick" : "Pick", "Not this")
-        case .constraint, .risk:
-            buttons(node.state == .kept ? "Undo" : "Accept", node.kind == .risk ? "Ignore" : "Not this")
-        case .example:
-            buttons(node.state == .kept ? "Unkeep" : "Keep", "Set aside")
+        } else if can.contains(.affirm) {
+            switch node.kind {
+            case .option: buttons(node.state == .kept ? "Unpick" : "Pick", "Not this")
+            case .constraint, .risk: buttons(node.state == .kept ? "Undo" : "Accept", node.kind == .risk ? "Ignore" : "Not this")
+            case .example: buttons(node.state == .kept ? "Unkeep" : "Keep", "Set aside")
+            case .question, .term: EmptyView()   // answered, not affirmed
+            }
         }
     }
 
