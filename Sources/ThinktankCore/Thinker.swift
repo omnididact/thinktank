@@ -134,7 +134,7 @@ final class Thinker: ObservableObject {
     func scanProviders() async {
         let r = await Providers.scan()
         providers = r.statuses; local = r.local; scanned = true
-        if freeOnly, !(modelOption?.isFree ?? false), let f = freeModels.first { model = f.id }   // a model that stopped being free
+        useFreeModel()   // a model that stopped being free
         fitEffort()
         refreshSeats()
     }
@@ -142,10 +142,11 @@ final class Thinker: ObservableObject {
     /// Models follow the ready providers until the person picks one. Specialists stay the ones picked for this idea; seats
     /// nobody was picked for yet are open until the table meets.
     func refreshSeats() {
+        guard !freeOnly || isLocal || !freeModels.isEmpty else { seats = []; return }   // nobody free to seat
         let cast = idea?.cast ?? []
         let who = cast.count == seatCount ? cast : seats.count == seatCount ? seats.map { CastRole(role: $0.role, brief: $0.brief) }
             : (0..<seatCount).map { CastRole(role: Seat.open($0)) }
-        var fresh = Roundtable.defaultSeats(current: model, ready: readyProviders, roles: who.map(\.role), free: freeOnly ? freeModels : [])
+        var fresh = Roundtable.defaultSeats(current: model, ready: freeOnly ? [] : readyProviders, roles: who.map(\.role), free: freeOnly ? freeModels : [])
         for i in fresh.indices {
             fresh[i].brief = who[i].brief
             if seatsCast, seats.count == fresh.count { fresh[i].model = seats[i].model; fresh[i].effort = seats[i].effort }
@@ -194,13 +195,27 @@ final class Thinker: ObservableObject {
     @Published var freeOnly: Bool = false {
         didSet {
             defaults.set(freeOnly, forKey: "freeOnly")
-            if freeOnly, !(modelOption?.isFree ?? false), let f = freeModels.first {
-                defaults.set(model, forKey: "modelBeforeFree"); model = f.id
-            } else if !freeOnly, let before = defaults.string(forKey: "modelBeforeFree") {
+            useFreeModel()
+            if !freeOnly, let before = defaults.string(forKey: "modelBeforeFree") {
                 defaults.removeObject(forKey: "modelBeforeFree"); model = before
             }
             seatsCast = false; refreshSeats()
         }
+    }
+    /// With free models only on, moves off a model that isn't free, remembering a paid one for when it's turned off.
+    private func useFreeModel() {
+        guard freeOnly, !(modelOption?.isFree ?? false), let f = freeModels.first else { return }
+        if !isFreeID { defaults.set(model, forKey: "modelBeforeFree") }
+        model = f.id
+    }
+    /// The picked model is a free one by name, whether or not it's available now.
+    private var isFreeID: Bool { let (p, slug) = Provider.parse(model); return ModelOption(provider: p, slug: slug, name: "").isFree }
+    /// The saved model may be paid and the free ones aren't known yet: look for them before calling anything.
+    private var mustFindFree: Bool { freeOnly && !scanned && !isLocal && !isFreeID }
+    /// Why nothing may run: only free models are allowed and there is none. Local models cost nothing, so they still run.
+    private var noFreeModel: String? {
+        freeOnly && scanned && !isLocal && freeModels.isEmpty
+            ? "Nothing ran: “Free models only” is on and no free model is available. Install opencode for free models, or turn the setting off." : nil
     }
     /// The free models available now, best first.
     var freeModels: [ModelOption] { ModelOption.free(readyProviders.flatMap(\.models)) }
@@ -392,11 +407,13 @@ final class Thinker: ObservableObject {
         guard let current = idea else { return }
         if isThinking {
             guard isBackground, !background else { return }
-            task?.cancel()   // the person's own request wins; the digest still carries every decision
         }
+        if let why = noFreeModel { error = why; return }
+        useFreeModel()   // setup can pick a paid model while the setting is on
+        task?.cancel()   // the person's own request wins; the digest still carries every decision
         runID += 1
         let id = runID
-        let deep = depth == .deep && !background && provider.hasScouts   // background updates stay quick; only Claude has scouts
+        let wantsDeep = depth == .deep && !background   // background updates stay quick
         let table = continuing || (depth == .roundtable && !background)
         tableRound = continuing ? tableRound + 1 : (table ? 1 : 0)
         if table { refreshSeats() }
@@ -424,29 +441,22 @@ final class Thinker: ObservableObject {
         waitNotes = []
         let cause = Self.cause(of: kind, in: current, background: background)
         let addNodes: Bool = { if case .finish = kind { return false }; return true }()
-        let lenses = self.lenses
-        func request(_ model: String, effort: String) -> ThinkRequest {
-            let provider = Provider.parse(model).provider
-            return ThinkRequest(model: model, effort: effort,
-                                prompt: Prompt.user(current, kind, depth: deep ? .deep : .quick, lenses: lenses)
-                                    + ProjectContext.section(current.context, canRead: provider == .claude)
-                                    + (notes.isEmpty ? "" : "\n\nWHILE THE LAST TURN RAN, THE PERSON ADDED (their own words about the idea; use them):\n" + notes),
-                                resume: provider.resumes && !table ? current.sessionID : nil, deep: deep,   // a meeting never resumes, so it isn't retried
-                                dirs: current.context.filter { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &d) && d.boolValue })
-        }
-        let req0 = request(called, effort: table ? chairEffort(seats0) : efforts.contains(effort) ? effort : "")
+        let req0 = request(current, kind, deep: wantsDeep, notes: notes, table: table, seats: seats0)
         task = Task { [weak self] in
             var req = req0
             var attempt = 0
             var seats = seats0
-            // Sent in the first moment after launch: find the providers first, so a mixed table isn't seated as a solo.
-            if table, let s = self, !s.scanned {
+            // Sent in the first moment after launch: find the providers first, so a mixed table isn't seated as a solo
+            // and a paid model isn't called when only free ones are allowed.
+            if let s = self, (table && !s.scanned) || s.mustFindFree {
                 s.step("Finding your AIs…")
                 await s.scanProviders()
                 guard s.runID == id else { return }
-                seats = s.seats; s.seatScouts(seats)
-                if s.chairModel(seats) != req.model { req = request(s.chairModel(seats), effort: s.chairEffort(seats)) }   // the scan reseated the table
-                s.step("The roundtable is meeting…")
+                if let why = s.noFreeModel { s.finishFailed(why, run: id); return }
+                if table { seats = s.seats; s.seatScouts(seats) }
+                req = s.request(current, kind, deep: wantsDeep, notes: notes, table: table, seats: seats)   // the scan may have changed the model
+                if !background { s.timingKey = (table ? "table:" : "") + req.model }
+                s.step(table ? "The roundtable is meeting…" : "Asking \(s.provider.name)…")
             }
             if table, let s = self, seats.contains(where: \.isOpen) {
                 s.step("Picking the right people for this…")
@@ -487,6 +497,19 @@ final class Thinker: ObservableObject {
                 }
             }
         }
+    }
+
+    /// One turn's request. A meeting is called on its chair's model and never resumes, so it isn't retried.
+    private func request(_ idea: Idea, _ kind: TurnKind, deep wanted: Bool, notes: String, table: Bool, seats: [Seat]) -> ThinkRequest {
+        let called = table ? chairModel(seats) : model
+        let provider = Provider.parse(called).provider
+        let deep = wanted && self.provider.hasScouts   // only Claude has scouts
+        return ThinkRequest(model: called, effort: table ? chairEffort(seats) : efforts.contains(effort) ? effort : "",
+                            prompt: Prompt.user(idea, kind, depth: deep ? .deep : .quick, lenses: lenses)
+                                + ProjectContext.section(idea.context, canRead: provider == .claude)
+                                + (notes.isEmpty ? "" : "\n\nWHILE THE LAST TURN RAN, THE PERSON ADDED (their own words about the idea; use them):\n" + notes),
+                            resume: provider.resumes && !table ? idea.sessionID : nil, deep: deep,
+                            dirs: idea.context.filter { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &d) && d.boolValue })
     }
 
     private func seatScouts(_ seats: [Seat]) {
@@ -850,15 +873,25 @@ final class Thinker: ObservableObject {
     func findBridges(between ids: [UUID]) {
         let chosen = ids.compactMap { id in ideas.first { $0.id == id } }
         guard chosen.count >= 2, canAct else { return }
+        if let why = noFreeModel { error = why; return }
+        useFreeModel()
         if isThinking { stop() }
         runID += 1
         let id = runID
         error = nil; scouts = []; resetProgress(); isThinking = true
         step("Looking between \(chosen.count) ideas…")
-        let req = ThinkRequest(model: model, effort: efforts.contains(effort) ? effort : "", prompt: BridgePrompt.user(chosen),
-                               system: BridgePrompt.system, schema: BridgePrompt.schema)
         task = Task { [weak self] in
             do {
+                if let s = self, s.mustFindFree {
+                    await s.scanProviders()
+                    guard s.runID == id else { return }
+                    if let why = s.noFreeModel { s.finishFailed(why, run: id); return }
+                }
+                guard let req = self.map({ s in
+                    ThinkRequest(model: s.model, effort: s.efforts.contains(s.effort) ? s.effort : "", prompt: BridgePrompt.user(chosen),
+                                 system: BridgePrompt.system, schema: BridgePrompt.schema)
+                }) else { return }
+                try Task.checkCancellation()
                 guard let runner = self?.runner else { return }
                 let info = try await runner.run(req) { e in Task { @MainActor in if self?.runID == id { self?.handle(e) } } }
                 let result = try StreamParser.decode(BridgeResult.self, info)

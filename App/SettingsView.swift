@@ -44,7 +44,8 @@ struct SettingsView: View {
 
             HStack {
                 let calls = Roundtable.calls(thinker.seats, crosstalk: thinker.crosstalk)
-                Text(Roundtable.isSolo(thinker.seats) ? "One model plays every seat: 1 call a round."
+                Text(thinker.seats.isEmpty ? "No free model to seat at the table."
+                     : Roundtable.isSolo(thinker.seats) ? "One model plays every seat: 1 call a round."
                      : "Your table: \(calls) calls a round.")
                     .font(.tt(Theme.small)).foregroundStyle(.secondary)
                 Spacer()

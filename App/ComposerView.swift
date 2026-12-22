@@ -184,7 +184,7 @@ struct ComposerView: View {
         let seats = thinker.seats
         let calls = Roundtable.calls(seats, crosstalk: thinker.crosstalk)
         return HStack(spacing: Theme.s - 2) {
-            Text(Roundtable.isSolo(seats) ? "Solo cast" : "Mixed table").foregroundStyle(.secondary).fixedSize()
+            Text(seats.isEmpty ? "Empty table" : Roundtable.isSolo(seats) ? "Solo cast" : "Mixed table").foregroundStyle(.secondary).fixedSize()
                 .help(Roundtable.isSolo(seats) ? "One model plays every seat in a single call. Give seats different models for a mixed table."
                       : "Each seat runs on its own model, then a chair (your selected model) weighs them.")
             chips { ForEach(seats) { s in
@@ -210,7 +210,7 @@ struct ComposerView: View {
                 .background(Capsule().fill(Theme.fill))
                 .help("\(s.isOpen ? "Picked for your idea when you send." : "\(s.role): \(s.brief.isEmpty ? Roundtable.brief(s.role) : s.brief)") Played by \(m?.name ?? Provider.parse(s.model).slug). Click to recast.")
             } }
-            Text("\(calls) call\(calls == 1 ? "" : "s") a round").foregroundStyle(.secondary).fixedSize()
+            Text(seats.isEmpty ? "No free model to seat" : "\(calls) call\(calls == 1 ? "" : "s") a round").foregroundStyle(.secondary).fixedSize()
             Button { thinker.resetSeats() } label: { Label("Reset the seats", systemImage: "arrow.counterclockwise").labelStyle(.iconOnly) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Reset the models and pick new specialists next time")
             Menu { TableSettings() } label: { Label("Roundtable settings", systemImage: "gearshape").labelStyle(.iconOnly) }
