@@ -849,7 +849,9 @@ final class Thinker: ObservableObject {
                 guard self?.runID == id else { return }
                 self?.finishBridges(BridgePrompt.bridges(from: result, ideas: chosen))
             } catch {
-                self?.finishFailed(error is CancellationError ? nil : error.localizedDescription, run: id)
+                guard let self, self.runID == id else { return }
+                self.finishFailed(error is CancellationError ? nil : error.localizedDescription, run: id)
+                self.flushAfterSearch()
             }
         }
     }
@@ -860,6 +862,14 @@ final class Thinker: ObservableObject {
         saveTerritory()
         task = nil; isThinking = false; resetProgress(); startedAt = nil
         notice = r.bridges.isEmpty ? "No grounded bridge found between those ideas." : nil
+        flushAfterSearch()
+    }
+
+    /// Acts on what was decided while the search ran. Starting that update clears `error`, so the search's own is put back.
+    private func flushAfterSearch() {
+        let message = error
+        flushDecisions()
+        error = message
     }
 
     func dismiss(_ bridge: Bridge) {
