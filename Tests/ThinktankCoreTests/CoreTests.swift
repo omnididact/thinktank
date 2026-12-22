@@ -550,6 +550,19 @@ final class ThinkerTests: XCTestCase {
         XCTAssertTrue(r.calls[2].deep, "an explicit action keeps the chosen depth")
     }
 
+    func testUndoingAnAcceptedRiskReopensIt() async {
+        let (t, _, _) = make([ok("S1", turn([n("n1", "root", .risk)]))])
+        t.autoThink = false
+        t.submit("idea"); await settle(t)
+        t.affirm("t1-n1")
+        XCTAssertEqual(t.idea?.node("t1-n1")?.clarity, .decided)
+        XCTAssertNil(t.next)
+        t.affirm("t1-n1")   // the card's Undo button
+        XCTAssertEqual(t.idea?.node("t1-n1")?.clarity, .open, "the map shows the risk as undecided")
+        XCTAssertNil(t.idea?.node("t1-n1")?.answer)
+        XCTAssertEqual(t.next?.node, "t1-n1", "the risk is waiting for a decision again")
+    }
+
     func testExplicitActionReplacesABackgroundUpdate() async {
         let (t, r, _) = make([ok("S1", turn([n("n1"), n("n2")])), ok("S1", turn([n("late")])), ok("S1", turn([n("mine", "t1-n1")]))])
         t.submit("idea"); await settle(t)

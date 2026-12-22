@@ -98,7 +98,9 @@ extension Idea {
         guard let i = nodes.firstIndex(where: { $0.id == id }) else { return }
         switch nodes[i].state {
         case .active: nodes[i].state = .kept
-        case .kept: nodes[i].state = .active
+        case .kept:
+            nodes[i].state = .active
+            if nodes[i].kind == .risk { nodes[i].answer = nil }   // accepting a risk also answered it
         case .archived: return
         }
         nodes[i].byAI = false; nodes[i].reason = nil
