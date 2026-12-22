@@ -1152,6 +1152,21 @@ struct CastRunner: Thinking {
     }
 }
 
+/// Runs whole meetings: seats the next pick each time it's asked to cast, and lets TableRunner do the talking.
+final class MeetingRunner: Thinking, @unchecked Sendable {
+    private let lock = NSLock()
+    private var picks: [String]
+    private var casts = 0
+    private let table = TableRunner()
+    var castCalls: Int { lock.withLock { casts } }
+    init(picks: [String]) { self.picks = picks }
+    func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
+        guard request.system == Roundtable.castSystem else { return try await table.run(request, onEvent: onEvent) }
+        let pick = lock.withLock { casts += 1; return picks.removeFirst() }
+        return try await CastRunner(roles: [pick]).run(request, onEvent: onEvent)
+    }
+}
+
 final class RoundtableTests: XCTestCase {
     let claude = ProviderStatus(provider: .claude, state: .ready, models: [ModelOption(provider: .claude, slug: "claude-opus-5-5", name: "Opus", efforts: ["low", "medium"])])
     let gemini = ProviderStatus(provider: .gemini, state: .ready, models: [ModelOption(provider: .gemini, slug: "pro", name: "Pro")])
@@ -1374,6 +1389,26 @@ final class TableAndContextTests: XCTestCase {
         t.seatCount = 1
         XCTAssertEqual(t.seats.count, 1)
         try? FileManager.default.removeItem(at: dir)
+    }
+
+    @MainActor func testAJobTitleBeginningWithSpecialistKeepsItsSeatAtTheNextMeeting() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = MeetingRunner(picks: ["Specialist nurse", "Someone else"])
+        let store = IdeaStore(dir: dir)
+        let t = Thinker(runner: runner, store: store, defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        t.seatCount = 1; t.tableRounds = 1   // one seat: a solo table whatever providers this Mac has
+        func meet(_ text: String) async throws {
+            t.depth = .roundtable; t.submit(text)
+            while t.isThinking { try await Task.sleep(nanoseconds: 5_000_000) }
+            XCTAssertNil(t.error)
+        }
+        try await meet("a ward handover app")
+        XCTAssertEqual(t.seats.map(\.role), ["Specialist nurse"])
+        XCTAssertEqual(store.list().first?.cast, [CastRole(role: "Specialist nurse", brief: "You know Specialist nurse.")])   // saved with the idea
+        try await meet("make it work offline")
+        XCTAssertEqual(t.seats.map(\.role), ["Specialist nurse"])
+        XCTAssertEqual(runner.castCalls, 1)   // nobody is picked again
     }
 
     func testChairVerdictSaysWhatAgreedAndWhatSplit() {
