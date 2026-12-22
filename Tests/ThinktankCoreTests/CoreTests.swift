@@ -480,12 +480,14 @@ private final class ScriptedRunner: Thinking, @unchecked Sendable {
     private var outcomes: [Result<ResultInfo, ThinkError>]
     var events: [StreamEvent] = []
     var delay: UInt64 = 0
+    var ignoresCancel = false   // answers anyway, like a reply already on its way
     var calls: [ThinkRequest] { lock.withLock { _calls } }
     init(_ o: [Result<ResultInfo, ThinkError>]) { outcomes = o }
     func run(_ r: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         lock.withLock { _calls.append(r) }
         events.forEach(onEvent)
-        if delay > 0 { try await Task.sleep(nanoseconds: delay) }
+        if delay > 0, ignoresCancel { let d = delay; await Task.detached { try? await Task.sleep(nanoseconds: d) }.value }
+        else if delay > 0 { try await Task.sleep(nanoseconds: delay) }
         return try lock.withLock { outcomes.removeFirst() }.get()
     }
 }
@@ -576,6 +578,53 @@ final class ThinkerTests: XCTestCase {
         XCTAssertNil(t.error)
         XCTAssertEqual(t.idea?.nodes.map(\.title).filter { $0.contains("late") || $0.contains("mine") }.count, 1)
         XCTAssertEqual(t.idea?.node("t1-n1")?.state, .kept)
+    }
+
+    private func streamDraft(_ r: ScriptedRunner, of t: TurnResult) {
+        let json = String(decoding: try! JSONEncoder().encode(t), as: UTF8.self)
+        r.events = [.blockStart(index: 0, tool: "StructuredOutput"), .inputDelta(index: 0, json: json)]
+    }
+
+    func testARequestThatReplacesAnUpdateLeavesNoneOfItsDraftBehind() async {
+        let (t, r, _) = make([ok("S1", turn([n("n1")])), ok("S1", turn([])), ok("S1", turn([]))])
+        t.submit("idea"); await settle(t)
+        streamDraft(r, of: turn([n("ghost")])); r.delay = 50_000_000
+        t.affirm("t1-n1")
+        for _ in 0..<40 where t.draftIDs.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(t.layout.positions.count, 2, "the update's draft is on the map")
+        r.events = []
+        t.submit("something else")
+        XCTAssertEqual(t.layout.positions.count, 1, "only what the idea holds")
+        XCTAssertNil(t.preview)
+        XCTAssertTrue(t.draftIDs.isEmpty)
+        await settle(t)
+    }
+
+    func testStopLeavesNoProgressAndTheLateAnswerNeverLands() async {
+        let (t, r, _) = make([ok("S1", turn([n("n1")])), ok("S2", turn([n("late")]))])
+        t.submit("idea"); await settle(t)
+        streamDraft(r, of: turn([n("late")])); r.delay = 30_000_000; r.ignoresCancel = true
+        t.submit("more")
+        for _ in 0..<40 where t.draftIDs.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        t.stop()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertFalse(t.isThinking)
+        XCTAssertNil(t.status); XCTAssertNil(t.startedAt); XCTAssertNil(t.preview); XCTAssertNil(t.error)
+        XCTAssertTrue(t.activity.isEmpty && t.draftIDs.isEmpty && t.scouts.isEmpty)
+        XCTAssertEqual(t.layout.positions.count, 1)
+        XCTAssertEqual(t.idea?.nodes.map(\.id), ["t1-n1"])
+        XCTAssertEqual(t.idea?.sessionID, "S1")
+    }
+
+    func testADecisionMadeDuringATurnIsActedOnAfterItSucceeds() async {
+        let (t, r, _) = make([ok("S1", turn([n("n1")])), ok("S1", turn([])), ok("S1", turn([]))])
+        t.submit("idea"); await settle(t)
+        t.submit("more")
+        t.affirm("t1-n1")
+        XCTAssertTrue(t.isThinking && !t.isBackground, "the decision waits for the running turn")
+        await settle(t)
+        XCTAssertEqual(r.calls.count, 3)
+        XCTAssertTrue(r.calls[2].prompt.contains("ACTION: update") && r.calls[2].prompt.contains("- Chose: title n1"))
     }
 
     func testNodesAppearWhileBeingWrittenAndKeepTheirPlace() async {
