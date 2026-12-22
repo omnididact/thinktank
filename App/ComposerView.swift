@@ -81,6 +81,10 @@ struct ComposerView: View {
                       + "Roundtable: several thinkers argue it out in turn, a chair weighs them, and you decide where they split. "
                       + "Applies to the next message only.")
                 Spacer()
+                if thinker.isThinking && !thinker.isBackground {
+                    Button { thinker.stop() } label: { Label("Stop", systemImage: "stop.fill") }
+                        .controlSize(.small).keyboardShortcut(".", modifiers: .command).help("Stop (⌘.)")
+                }
                 Button { send(target) } label: { Label(isAnswer(target) ? "Answer" : "Think", systemImage: "arrow.up").labelStyle(.iconOnly).font(.tt(Theme.body, .bold)) }
                     .buttonStyle(.glow).controlSize(.small)
                     // Only while typing here: a draft left in this box must not swallow Return in ⌘K or ⌘F.
