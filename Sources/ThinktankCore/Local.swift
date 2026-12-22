@@ -191,10 +191,17 @@ struct LocalRunner: Thinking {
             case nil: break
             }
         }
-        guard let result = ResultInfo(answer: text) else {
+        guard let result = Self.result(text) else {
             throw ThinkError.badOutput("the local model's reply wasn't complete JSON. A larger model, or a shorter idea, may help.")
         }
         return result
+    }
+
+    /// Strict, unlike the CLIs' plain text: the server held the whole reply to the schema, so anything around the JSON is a failure.
+    static func result(_ text: String) -> ResultInfo? {
+        let data = Data(text.utf8)
+        guard (try? JSONSerialization.jsonObject(with: data)) != nil else { return nil }
+        return ResultInfo(sessionID: nil, isError: false, text: text, structured: data, cost: nil)
     }
 }
 

@@ -29,7 +29,7 @@ struct Turn {
     }
 
     enum Outcome {
-        case success(TurnResult, session: String?, seats: [Seat])
+        case success(TurnResult, session: String?)
         case failure(String)
         case cancelled
     }
@@ -56,11 +56,10 @@ struct Turn {
     private func perform(_ runner: Thinking, report: @escaping @MainActor (Progress) -> Void) async throws -> Outcome {
         var seats = table?.seats ?? []
         var ask = request(model, effort: effort)
-        let said: String? = { switch kind { case .seed(let t), .steer(let t, _): return t; default: return nil } }()
         let topic = idea.card?.title ?? idea.title
         if table != nil, seats.contains(where: \.isOpen) {
             report(.step("Picking the right people for this…"))
-            seats = try await Roundtable.fill(seats, digest: "IDEA: \(said.map { "\(topic)\n\($0)" } ?? topic)\n\n\(idea.digest())",
+            seats = try await Roundtable.fill(seats, digest: "IDEA: \(kind.said.map { "\(topic)\n\($0)" } ?? topic)\n\n\(idea.digest())",
                                               lenses: idea.lenses, base: ask.request, runner: runner)
             try Task.checkCancellation()
             report(.cast(seats))
@@ -69,24 +68,28 @@ struct Turn {
         while true {
             do {
                 try Task.checkCancellation()   // replaced before it started: don't launch the CLI at all
-                let info = try await call(ask.request, seats: seats, topic: topic, said: said, runner: runner, report: report)
-                return .success(try ask.decode(info), session: table == nil ? info.sessionID : nil, seats: seats)
+                let (turn, session) = try await call(ask, seats: seats, topic: topic, runner: runner, report: report)
+                return .success(turn, session: session)
             } catch ThinkError.failed(let m) where ask.request.resume != nil && !m.isEmpty {
                 ask.request.resume = nil   // the saved session may be gone; the prompt carries the full map. Once: nothing to resume now.
             }
         }
     }
 
-    private func call(_ req: ThinkRequest, seats: [Seat], topic: String, said: String?, runner: Thinking,
-                      report: @escaping @MainActor (Progress) -> Void) async throws -> ResultInfo {
+    private func call(_ ask: Ask<TurnResult>, seats: [Seat], topic: String, runner: Thinking,
+                      report: @escaping @MainActor (Progress) -> Void) async throws -> (TurnResult, session: String?) {
         let onEvent: @Sendable (StreamEvent) -> Void = { e in Task { @MainActor in report(.event(e)) } }
-        guard let table else { return try await runner.run(req, onEvent: onEvent) }
-        return try await Roundtable.run(req, seats: seats, topic: topic, history: Roundtable.history(idea.table), said: said,
+        guard let table else {
+            let info = try await runner.run(ask.request, onEvent: onEvent)
+            return (try ask.decode(info), info.sessionID)
+        }
+        let turn = try await Roundtable.run(ask.request, seats: seats, topic: topic, history: Roundtable.history(idea.table), said: kind.said,
                                         crosstalk: table.crosstalk, runner: runner, onLine: { line in
             Task { @MainActor in report(.line(line)) }
         }, onSeat: { role, state in
             Task { @MainActor in report(.seat(role: role, state)) }
         }, onEvent: onEvent)
+        return (turn, nil)
     }
 
     private func request(_ model: String, effort: String) -> Ask<TurnResult> {
@@ -99,6 +102,6 @@ struct Turn {
                                 + (added.isEmpty ? "" : "\n\nWHILE THE LAST TURN RAN, THE PERSON ADDED (their own words about the idea; use them):\n" + added),
                             resume: provider.resumes && table == nil ? idea.sessionID : nil, deep: deep,   // a meeting never resumes, so it isn't retried
                             dirs: idea.context.filter { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &d) && d.boolValue })
-        return Ask(request: request, decode: StreamParser.decodeTurn)   // a meeting's chair is read the same way
+        return Ask(request: request, decode: StreamParser.decodeTurn)
     }
 }

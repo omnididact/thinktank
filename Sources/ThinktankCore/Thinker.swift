@@ -5,10 +5,12 @@ import Foundation
 struct Scout: Identifiable, Equatable {
     var id: String
     var lens: String
-    var status: String
-    var done = false
+    var report = ""        // a Deep scout's latest word
+    var reported = false
     var model: String? = nil   // a roundtable seat: who plays it, for its avatar
     var seat: Roundtable.SeatState? = nil   // and where it is in the round
+    var status: String { seat?.label ?? report }
+    var done: Bool { seat?.isDone ?? reported }
 }
 
 enum CanvasMode: Equatable { case idea, territory }
@@ -205,6 +207,19 @@ final class Thinker: ObservableObject {
         freeOnly && scanned && !isLocal && freeModels.isEmpty
             ? "Nothing ran: “Free models only” is on and no free model is available. Install opencode for free models, or turn the setting off." : nil
     }
+    /// False, saying why, when nothing may run; else moves onto a free model if only those are allowed.
+    private func allowFree() -> Bool {
+        if let why = noFreeModel { error = why; return false }
+        useFreeModel()   // setup can pick a paid model while the setting is on
+        return true
+    }
+    /// The scan for a request made before the providers were known. Returns why nothing may run, if so; throws
+    /// `CancellationError` if the request was replaced meanwhile.
+    private func scanFirst(run id: Int) async throws -> String? {
+        await scanProviders()
+        guard runID == id else { throw CancellationError() }
+        return noFreeModel
+    }
     /// The free models available now, best first.
     var freeModels: [ModelOption] { ModelOption.free(readyProviders.flatMap(\.models)) }
     /// What the model pickers offer: everything ready, or only the free models.
@@ -216,11 +231,12 @@ final class Thinker: ObservableObject {
         }
     }
 
-    func chairModel(_ seats: [Seat]) -> String { Roundtable.chairModel(seats, picked: model) }
+    /// The picked effort, if the picked model offers it.
+    private var sentEffort: String { efforts.contains(effort) ? effort : "" }
     /// The picked effort belongs to the picked model; a recast solo table brings its own.
     private func chairEffort(_ seats: [Seat]) -> String {
-        if let s = seats.first, chairModel(seats) != model { return s.effort }
-        return efforts.contains(effort) ? effort : ""
+        if let s = seats.first, Roundtable.chairModel(seats, picked: model) != model { return s.effort }
+        return sentEffort
     }
 
     /// Give a seat a different specialty (it keeps its model).
@@ -390,8 +406,7 @@ final class Thinker: ObservableObject {
         guard let current = idea else { return }
         let replacing = isThinking
         if replacing { guard isBackground, !background else { return } }
-        if let why = noFreeModel { error = why; return }
-        useFreeModel()   // setup can pick a paid model while the setting is on
+        guard allowFree() else { return }
         task?.cancel()   // the person's own request wins; the digest still carries every decision
         runID += 1
         let id = runID
@@ -404,12 +419,8 @@ final class Thinker: ObservableObject {
         let turn = assemble(current, kind, wantsDeep: wantsDeep, notes: notes, round: meeting ? round : nil)
         self.meeting = meeting ? Roundtable.Meeting(round: round, seats: seats, picked: model) : nil
         livePending = []
-        if meeting, !continuing {
-            switch kind {
-            case .seed(let said), .steer(let said, _):
-                idea?.table.append(TableMessage(round: round, role: .you, model: "", text: said))   // you're at the table too
-            default: break
-            }
+        if meeting, !continuing, let said = kind.said {
+            idea?.table.append(TableMessage(round: round, role: .you, model: "", text: said))   // you're at the table too
         }
         if !background && !depthLocked { depth = .quick }   // Deep and Roundtable were for this message only
         error = nil; research = []; resetProgress()
@@ -426,9 +437,7 @@ final class Thinker: ObservableObject {
         // and a paid model isn't called when only free ones are allowed.
         let scan: (() async throws -> Turn)? = !((meeting && !scanned) || mustFindFree) ? nil : { [weak self] in
             guard let self else { throw CancellationError() }
-            await self.scanProviders()
-            guard self.runID == id else { throw CancellationError() }
-            if let why = self.noFreeModel { throw ThinkError.failed(why) }
+            if let why = try await self.scanFirst(run: id) { throw ThinkError.failed(why) }
             if meeting { self.meeting?.seat(self.seats, picked: self.model) }
             let found = self.assemble(current, kind, wantsDeep: wantsDeep, notes: notes, round: meeting ? round : nil)
             if !background { self.timingKey = (meeting ? "table:" : "") + found.model }   // the scan may have changed the model
@@ -445,8 +454,8 @@ final class Thinker: ObservableObject {
     /// The turn as the settings stand now; `round` is set for a meeting, which is called on its chair's model.
     private func assemble(_ idea: Idea, _ kind: TurnKind, wantsDeep: Bool, notes: [(question: String, answer: String)], round: Int?) -> Turn {
         Turn(idea: idea, kind: kind, deep: wantsDeep && provider.hasScouts,   // only Claude has scouts
-             lenses: lenses, notes: notes, model: round == nil ? model : chairModel(seats),
-             effort: round == nil ? (efforts.contains(effort) ? effort : "") : chairEffort(seats),
+             lenses: lenses, notes: notes, model: round == nil ? model : Roundtable.chairModel(seats, picked: model),
+             effort: round == nil ? sentEffort : chairEffort(seats),
              table: round.map { Turn.Table(seats: seats, round: $0, crosstalk: crosstalk) })
     }
 
@@ -466,7 +475,7 @@ final class Thinker: ObservableObject {
     private func apply(_ outcome: Turn.Outcome, run id: Int, cause: String?, addNodes: Bool) {
         guard id == runID else { return }
         switch outcome {
-        case .success(let turn, let session, _):
+        case .success(let turn, let session):
             let met = tableLive
             if met { flushLive(); idea?.table += meeting?.close(turn) ?? [] }
             finish(turn, session: session, cause: cause, addNodes: addNodes)
@@ -501,12 +510,12 @@ final class Thinker: ObservableObject {
         switch e {
         case .status(let s): step(s)
         case .scoutStarted(let id, let lens):
-            if !research.contains(where: { $0.id == id }) { research.append(Scout(id: id, lens: lens, status: "Starting…")) }
+            if !research.contains(where: { $0.id == id }) { research.append(Scout(id: id, lens: lens, report: "Starting…")) }
             step("\(research.count) scout\(research.count == 1 ? "" : "s") exploring…")
         case .scoutStatus(let id, let s):
-            if let i = research.firstIndex(where: { $0.id == id }) { research[i].status = s }
+            if let i = research.firstIndex(where: { $0.id == id }) { research[i].report = s }
         case .scoutFinished(let id):
-            if let i = research.firstIndex(where: { $0.id == id }) { research[i].done = true; research[i].status = "Reported" }
+            if let i = research.firstIndex(where: { $0.id == id }) { research[i].reported = true; research[i].report = "Reported" }
             if !research.isEmpty && research.allSatisfy(\.done) { step("Merging the scouts' findings…") }
         case .answerStarted:
             draftJSON = ""
@@ -606,7 +615,7 @@ final class Thinker: ObservableObject {
     /// One of the idea's decisions, then the background turn it asks for.
     private func decide(_ name: String, _ decision: (inout Idea) -> String?) {
         var grow: String?
-        mutate(name, seal: grow == nil || !autoThink) { grow = decision(&$0) }   // `seal` is read after the decision
+        mutate(name, seal: { grow == nil || !autoThink }) { grow = decision(&$0) }
         if let grow { decided(grow) }
     }
 
@@ -656,8 +665,9 @@ final class Thinker: ObservableObject {
         notice = "Noted. The next turn will correct it."
     }
 
-    /// `seal: false` when an update turn will follow (it seals the branch once it has added what the decision opens up).
-    private func mutate(_ name: String, seal: @autoclosure () -> Bool = true, _ f: (inout Idea) -> Void) {
+    /// `seal` is asked after `f` has run, and says no when an update turn will follow (it seals the branch once it has
+    /// added what the decision opens up).
+    private func mutate(_ name: String, seal: () -> Bool = { true }, _ f: (inout Idea) -> Void) {
         guard var i = idea else { return }
         record(i, name)
         f(&i); i.normalizeReopened()
@@ -775,8 +785,7 @@ final class Thinker: ObservableObject {
     func findBridges(between ids: [UUID]) {
         let chosen = ids.compactMap { id in ideas.first { $0.id == id } }
         guard chosen.count >= 2, canAct else { return }
-        if let why = noFreeModel { error = why; return }
-        useFreeModel()
+        guard allowFree() else { return }
         if isThinking { stop() }
         runID += 1
         let id = runID
@@ -784,13 +793,9 @@ final class Thinker: ObservableObject {
         step("Looking between \(chosen.count) ideas…")
         task = Task { [weak self] in
             do {
-                if let s = self, s.mustFindFree {
-                    await s.scanProviders()
-                    guard s.runID == id else { return }
-                    if let why = s.noFreeModel { s.finishFailed(why); return }
-                }
+                if let s = self, s.mustFindFree, let why = try await s.scanFirst(run: id) { s.finishFailed(why); return }
                 guard let ask = self.map({ s in
-                    BridgePrompt.ask(chosen, model: s.model, effort: s.efforts.contains(s.effort) ? s.effort : "")
+                    BridgePrompt.ask(chosen, model: s.model, effort: s.sentEffort)
                 }) else { return }
                 try Task.checkCancellation()
                 guard let runner = self?.runner else { return }

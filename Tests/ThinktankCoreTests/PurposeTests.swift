@@ -10,7 +10,7 @@ private final class RewordedRunner: Thinking, @unchecked Sendable {
         lock.withLock { seen.append(request) }
         var r = request
         r.prompt = "reworded"; r.system = "reworded"
-        return try await MockThinker().run(r, onEvent: onEvent)
+        return try await MockThinker(paced: false).run(r, onEvent: onEvent)
     }
 }
 

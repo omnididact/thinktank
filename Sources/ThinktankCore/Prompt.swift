@@ -13,6 +13,14 @@ enum TurnKind: Equatable {
     case finish(String?)             // Finish with AI: settle everything open in this branch (nil = the whole idea), add nothing
     case nextVersion                 // the idea was complete and became a version; start the next round from it
     case deeper                      // the roundtable found nothing to put to the person, so it takes another round
+
+    /// What the person typed, when the turn is their own words.
+    var said: String? {
+        switch self {
+        case .seed(let text), .steer(let text, _): return text
+        default: return nil
+        }
+    }
 }
 
 /// One-click branch actions, so most of the work is clicking rather than typing.
