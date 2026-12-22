@@ -1775,3 +1775,14 @@ private final class Box<T>: @unchecked Sendable {
         set { lock.withLock { stored = newValue } }
     }
 }
+
+final class NodeActionTests: XCTestCase {
+    func testAChoiceTheAIMadeCanBeKeptWhateverTheKind() {
+        var idea = Idea(title: "t")
+        var q = ThoughtNode(id: "q", parent: nil, kind: .question, title: "Who?", detail: "", turn: 1)
+        q.answer = "Me"; q.byAI = true
+        idea.nodes = [q]
+        XCTAssertEqual(idea.actions(for: "q"), [.affirm, .reject, .expand, .act(.alternatives), .act(.simplify),
+                                                .act(.missing), .act(.show), .archive])
+    }
+}

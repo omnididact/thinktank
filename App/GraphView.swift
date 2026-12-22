@@ -275,17 +275,18 @@ struct GraphView: View {
             return .handled
         }
         guard let id = thinker.selected, let n = thinker.idea?.node(id) else { return .ignored }
-        if press.key == .delete { thinker.archive(id); return .handled }
+        let can = thinker.idea?.actions(for: id) ?? []
+        if press.key == .delete { guard can.contains(.archive) else { return .ignored }; thinker.archive(id); return .handled }
         switch char {
         case "1", "2", "3", "4":
             let i = Int(char)! - 1
-            guard [.question, .term].contains(n.kind), n.answer == nil, !n.multi, i < n.choices.count else { return .ignored }
+            guard can.contains(.choose), !n.multi, i < n.choices.count else { return .ignored }
             thinker.choose(id, n.shown(shuffle: thinker.shuffleChoices)[i])
-        case "k": guard ![.question, .term].contains(n.kind) else { return .ignored }; thinker.affirm(id)
-        case "f": thinker.archive(id)
-        case "e": guard thinker.canAct else { return .ignored }; thinker.expand(id)
-        case "a": guard thinker.canAct else { return .ignored }; thinker.act(id, .alternatives)
-        case "c": thinker.toggleBranch(id)
+        case "k": guard can.contains(.affirm) else { return .ignored }; thinker.affirm(id)
+        case "f": guard can.contains(.archive) else { return .ignored }; thinker.archive(id)
+        case "e": guard thinker.canAct, can.contains(.expand) else { return .ignored }; thinker.expand(id)
+        case "a": guard thinker.canAct, can.contains(.act(.alternatives)) else { return .ignored }; thinker.act(id, .alternatives)
+        case "c": guard can.contains(.fold) else { return .ignored }; thinker.toggleBranch(id)
         default: return .ignored
         }
         return .handled

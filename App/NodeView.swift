@@ -50,7 +50,9 @@ struct NodeView: View {
         .accessibilityValue(node.byAI ? "Chosen by the AI, not reviewed" : node.clarity == .decided ? "Decided" : "")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { thinker.selected = selected ? nil : node.id }
-        .accessibilityAction(named: "Fold or open branch") { thinker.toggleBranch(node.id) }
+        .accessibilityActions {
+            if thinker.idea?.actions(for: node.id).contains(.fold) == true { Button("Fold or open branch") { thinker.toggleBranch(node.id) } }
+        }
     }
 
     @ViewBuilder private var marks: some View {

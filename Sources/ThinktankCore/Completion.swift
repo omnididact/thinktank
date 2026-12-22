@@ -162,3 +162,22 @@ extension Idea {
         return true
     }
 }
+
+/// Something that can be done with one node. Menus, keys and cards all offer from `actions(for:)`.
+enum NodeAction: Hashable {
+    case choose, affirm, reject, clearAnswer, expand, act(Verb), fold, archive
+}
+
+extension Idea {
+    /// In menu order. Branch-wide finishing is not a node's action.
+    func actions(for id: String) -> [NodeAction] {
+        guard let n = node(id), n.state != .archived else { return [] }
+        let decision: [NodeAction] = n.byAI ? [.affirm, .reject]
+            : ![.question, .term].contains(n.kind) ? [.affirm]
+            : n.answer == nil ? [.choose] : [.clearAnswer]
+        let verbs: [Verb] = [.alternatives, .simplify, .missing, .show]
+            + (n.kind == .option ? [.compare] : []) + (n.kind == .risk ? [.mitigate] : [])
+        return decision + [.expand] + verbs.map(NodeAction.act)
+            + (visible.contains { $0.parent == id } ? [.fold] : []) + [.archive]
+    }
+}

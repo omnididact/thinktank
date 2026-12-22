@@ -13,19 +13,16 @@ struct Command: Identifiable {
 /// Commands for a node, or for the whole idea when `node` is nil.
 @MainActor func commands(_ t: Thinker, for node: String?) -> [Command] {
     guard let idea = t.idea else { return [] }
-    if let id = node, let n = idea.node(id) {
-        let folds = idea.visible.contains { $0.parent == id }
-        return [
-            Command(title: "Go deeper", key: "E", enabled: t.canAct) { t.expand(id) },
-            Command(title: Verb.alternatives.label, key: "A", enabled: t.canAct) { t.act(id, .alternatives) },
-            Command(title: Verb.simplify.label, enabled: t.canAct) { t.act(id, .simplify) },
-            Command(title: Verb.missing.label, enabled: t.canAct) { t.act(id, .missing) },
-            Command(title: Verb.show.label, enabled: t.canAct) { t.act(id, .show) },
-        ]
-        + (n.kind == .option ? [Command(title: "Compare", enabled: t.canAct) { t.act(id, .compare) }] : [])
-        + (n.kind == .risk ? [Command(title: "Mitigate", enabled: t.canAct) { t.act(id, .mitigate) }] : [])
-        + (folds ? [Command(title: "Fold or open branch", key: "C") { t.toggleBranch(id) }] : [])
-        + [Command(title: "Set aside", key: "F") { t.archive(id) }]
+    if let id = node, idea.node(id) != nil {
+        return idea.actions(for: id).compactMap { action -> Command? in
+            switch action {
+            case .choose, .affirm, .reject, .clearAnswer: nil   // the decision itself stays on the card
+            case .expand: Command(title: "Go deeper", key: "E", enabled: t.canAct) { t.expand(id) }
+            case .act(let v): Command(title: v.label, key: v == .alternatives ? "A" : nil, enabled: t.canAct) { t.act(id, v) }
+            case .fold: Command(title: "Fold or open branch", key: "C") { t.toggleBranch(id) }
+            case .archive: Command(title: "Set aside", key: "F") { t.archive(id) }
+            }
+        }
         + finishing(t, idea, branch: idea.top(of: id))
     }
     return finishing(t, idea, branch: nil) + [
