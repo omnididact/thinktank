@@ -793,6 +793,40 @@ final class ThinkerTests: XCTestCase {
         XCTAssertTrue(r.calls[2].prompt.contains("ENOUGH QUESTIONS"))
     }
 
+    func testReopenedBranchGrowsThenSealsAgainWhenFinished() async {
+        let (t, r, _) = make([ok("S1", turn([n("q", "root", .question), n("a", "q")])), ok("S1", turn([n("x", "t1-q", .question)]))])
+        t.autoThink = false
+        t.submit("idea"); await settle(t)
+        t.choose("t1-q", "yes"); t.affirm("t1-a")
+        XCTAssertEqual(t.idea?.sealed, ["t1-q"])
+        t.reopen("t1-a")
+        XCTAssertEqual(t.idea?.reopened, ["t1-q"], "reopening any node reopens its top-level branch")
+        XCTAssertEqual(t.idea?.sealed, [])
+        XCTAssertEqual(r.calls.count, 1, "reopening alone grows nothing")
+        t.submit("more"); await settle(t)
+        XCTAssertNotNil(t.idea?.node("t2-x"))
+        XCTAssertEqual(t.idea?.reopened, [], "it changed, so it will seal once complete again")
+        t.choose("t2-x", "ok")
+        XCTAssertEqual(t.idea?.sealed, ["t1-q"])
+    }
+
+    func testRejectingKeepingAndUnpickingTheAIsChoicesGrowsNothing() async {
+        var settled = turn([])
+        settled.settle = [Settle(id: "t1-q", answer: "yes", reason: "why"), Settle(id: "t1-a", pick: true), Settle(id: "t1-b", pick: true)]
+        let (t, r, _) = make([ok("S1", turn([n("q", "root", .question), n("a"), n("b")])), ok("S1", settled)])
+        t.submit("idea"); await settle(t)
+        t.finishWithAI(); await settle(t)
+        t.rejectAI("t1-q")
+        XCTAssertNil(t.idea?.node("t1-q")?.answer); XCTAssertEqual(t.idea?.node("t1-q")?.byAI, false)
+        t.rejectAI("t1-a")
+        XCTAssertEqual(t.idea?.node("t1-a")?.state, .active)
+        t.affirm("t1-b")   // keeps the AI's pick
+        XCTAssertEqual(t.idea?.node("t1-b")?.state, .kept); XCTAssertEqual(t.idea?.node("t1-b")?.byAI, false)
+        t.affirm("t1-b")   // and takes it back
+        XCTAssertEqual(t.idea?.node("t1-b")?.state, .active)
+        XCTAssertEqual(r.calls.count, 2, "none of these asked for more map")
+    }
+
     func testCombineAndImport() async throws {
         let (t, r, store) = make([ok("S1", turn([n("a")])), ok("S2", turn([n("b")])), ok("S3", turn([n("x", "i1-t1-a")]))])
         t.submit("first"); await settle(t)
@@ -909,19 +943,6 @@ final class CompletionTests: XCTestCase {
         XCTAssertNotNil(i.node("t3-z"), "open branches still grow")
         i.merge(turn([n("w", "t1-r")]), addNodes: false)
         XCTAssertNil(i.node("t4-w"))
-    }
-
-    func testReopenedBranchGrowsThenSealsAgainWhenFinished() {
-        var i = idea()
-        i.setAnswer("t1-q", "yes"); i.toggleKeep("t1-a"); i.sealComplete()
-        i.reopen("t1-a")
-        XCTAssertEqual(i.reopened, ["t1-q"], "reopening any node reopens its top-level branch")
-        XCTAssertTrue(i.sealed.isEmpty)
-        i.merge(turn([n("x", "t1-q", .question)]))
-        XCTAssertNotNil(i.node("t2-x"))
-        XCTAssertTrue(i.reopened.isEmpty, "it changed, so it will seal once complete again")
-        i.setAnswer("t2-x", "ok"); i.sealComplete()
-        XCTAssertEqual(i.sealed, ["t1-q"])
     }
 
     func testClaudesChoicesAreUnfinishedUntilAccepted() {
@@ -1388,6 +1409,83 @@ final class RoundtableTests: XCTestCase {
         XCTAssertFalse(Thinker.tableKeepsGoing(split, round: 1))
         XCTAssertFalse(Thinker.tableKeepsGoing(TurnResult(nodes: [], settle: [Settle(id: "a", answer: "y")], card: card), round: 1))
         XCTAssertTrue(Prompt.user(Idea(title: "x"), .deeper).contains("ACTION: deeper"))
+    }
+}
+
+/// "Free models only", driven the way the app drives it: real provider detection over stand-in CLIs, a recording runner.
+@MainActor
+final class FreeOnlyTests: XCTestCase {
+    private var dir: URL!
+    private let runner = TableRunner()
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try cli("claude", #"echo '{"loggedIn":true}'"#)
+        try cli("gemini", "true"); setenv("GEMINI_API_KEY", "test", 1)
+        try cli("codex", "exit 1")
+        try cli("opencode", "echo openrouter/some/paid-model")
+    }
+    override func tearDown() async throws {
+        for n in ["THINKTANK_CLAUDE", "THINKTANK_GEMINI", "THINKTANK_CODEX", "THINKTANK_OPENCODE", "GEMINI_API_KEY"] { unsetenv(n) }
+        try? FileManager.default.removeItem(at: dir)
+    }
+    private func cli(_ name: String, _ body: String) throws {
+        let f = dir.appendingPathComponent(name)
+        try "#!/bin/sh\n\(body)\n".write(to: f, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path)
+        setenv("THINKTANK_\(name.uppercased())", f.path, 1)
+    }
+    /// The setting was left on, with a paid model picked.
+    private func thinker() -> Thinker {
+        let d = UserDefaults(suiteName: UUID().uuidString)!
+        d.set(true, forKey: "freeOnly"); d.set("claude-opus-5-5", forKey: "model")
+        return Thinker(runner: runner, store: IdeaStore(dir: dir.appendingPathComponent("ideas")), defaults: d)
+    }
+    private func settle(_ t: Thinker) async throws { while t.isThinking { try await Task.sleep(nanoseconds: 5_000_000) } }
+
+    func testNoFreeModelMeansNoRoundtableAndAReason() async throws {
+        let t = thinker()
+        await t.scanProviders()
+        XCTAssertGreaterThanOrEqual(t.readyProviders.count, 2, "paid providers are there to be tempted by")
+        XCTAssertEqual(t.seats.map(\.model), [], "nobody paid is seated")
+        t.depth = .roundtable
+        t.submit("a chat composer"); try await settle(t)
+        XCTAssertEqual(runner.requests.map(\.model), [])
+        XCTAssertTrue(t.error?.contains("free model") ?? false, "says why nothing ran")
+    }
+
+    func testNoFreeModelStopsSingleTurnsAndBridgesEvenBeforeTheFirstScan() async throws {
+        let t = thinker()
+        t.submit("a chat composer"); try await settle(t)   // sent before any provider was looked for
+        XCTAssertTrue(t.error?.contains("free model") ?? false)
+        t.error = nil
+        t.submit("make it smaller"); try await settle(t)
+        XCTAssertTrue(t.error?.contains("free model") ?? false)
+
+        let early = thinker()
+        for title in ["One", "Two"] { early.importIdea(try IdeaStore().encode(Idea(title: title))) }
+        for _ in 0..<2 {   // before the scan, then after it
+            early.error = nil
+            early.findBridges(between: early.ideas.map(\.id)); try await settle(early)
+            XCTAssertTrue(early.error?.contains("free model") ?? false)
+        }
+        XCTAssertEqual(runner.requests.map(\.model), [])
+    }
+
+    func testAPaidModelLeftPickedGivesWayToAFreeOneForEveryCall() async throws {
+        try cli("opencode", "echo opencode/big-pickle")
+        for depth in [Depth.quick, .roundtable] {
+            let t = thinker()
+            t.depth = depth
+            t.submit("a chat composer"); try await settle(t)
+            XCTAssertNil(t.error)
+            t.model = "claude-opus-5-5"   // setup can still pick a paid model
+            t.submit("make it smaller"); try await settle(t)
+            t.freeOnly = false
+            XCTAssertEqual(t.model, "claude-opus-5-5", "the person's model comes back")
+        }
+        XCTAssertEqual(Set(runner.requests.map(\.model)), ["opencode:opencode/big-pickle"])
     }
 }
 

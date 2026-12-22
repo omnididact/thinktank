@@ -23,7 +23,6 @@ struct Turn {
     enum Progress {
         case step(String)
         case event(StreamEvent)
-        case reseated([Seat])   // the providers were found late, and the table changed with them
         case cast([Seat])       // specialists were picked for the open seats
         case line(Roundtable.LiveLine, [Seat])
         case seat(role: String, status: String, done: Bool, proposed: TurnResult?, [Seat])
@@ -35,45 +34,46 @@ struct Turn {
         case cancelled
     }
 
-    /// `scan` finds the providers first, for a meeting asked for before they were known.
-    func run(_ runner: Thinking, scan: (() async -> (seats: [Seat], model: String, effort: String)?)?,
-             report: @escaping @MainActor (Progress) -> Void) async -> Outcome {
-        var seats = table?.seats ?? []
-        var req = request(model, effort: effort)
-        let said: String? = { switch kind { case .seed(let t), .steer(let t, _): return t; default: return nil } }()
-        let topic = idea.card?.title ?? idea.title
+    /// `scan` finds the providers first, for a turn asked for before they were known, and returns it as it should
+    /// now be sent (or throws why nothing may run).
+    func run(_ runner: Thinking, scan: (() async throws -> Turn)?, report: @escaping @MainActor (Progress) -> Void) async -> Outcome {
         do {
-            if table != nil, let scan {   // sent in the first moment after launch, a mixed table isn't seated as a solo
+            var turn = self
+            if let scan {
                 report(.step("Finding your AIs…"))
-                let found = await scan()
+                turn = try await scan()
                 try Task.checkCancellation()
-                if let found {
-                    seats = found.seats; report(.reseated(seats))
-                    if found.model != req.model { req = request(found.model, effort: found.effort) }
-                }
-                report(.step("The roundtable is meeting…"))
+                report(.step(turn.table != nil ? "The roundtable is meeting…" : "Asking \(Provider.parse(turn.model).provider.name)…"))
             }
-            if table != nil, seats.contains(where: \.isOpen) {
-                report(.step("Picking the right people for this…"))
-                seats = try await Roundtable.fill(seats, digest: "IDEA: \(said.map { "\(topic)\n\($0)" } ?? topic)\n\n\(idea.digest())",
-                                                  lenses: idea.lenses, base: req, runner: runner)
-                try Task.checkCancellation()
-                report(.cast(seats))
-                report(.step("The roundtable is meeting…"))
-            }
-            while true {
-                do {
-                    try Task.checkCancellation()   // replaced before it started: don't launch the CLI at all
-                    let info = try await call(req, seats: seats, topic: topic, said: said, runner: runner, report: report)
-                    return .success(try StreamParser.decodeTurn(info), session: table == nil ? info.sessionID : nil, seats: seats)
-                } catch ThinkError.failed(let m) where req.resume != nil && !m.isEmpty {
-                    req.resume = nil   // the saved session may be gone; the prompt carries the full map. Once: nothing to resume now.
-                }
-            }
+            return try await turn.perform(runner, report: report)
         } catch is CancellationError {
             return .cancelled
         } catch {
             return Task.isCancelled ? .cancelled : .failure(error.localizedDescription)
+        }
+    }
+
+    private func perform(_ runner: Thinking, report: @escaping @MainActor (Progress) -> Void) async throws -> Outcome {
+        var seats = table?.seats ?? []
+        var req = request(model, effort: effort)
+        let said: String? = { switch kind { case .seed(let t), .steer(let t, _): return t; default: return nil } }()
+        let topic = idea.card?.title ?? idea.title
+        if table != nil, seats.contains(where: \.isOpen) {
+            report(.step("Picking the right people for this…"))
+            seats = try await Roundtable.fill(seats, digest: "IDEA: \(said.map { "\(topic)\n\($0)" } ?? topic)\n\n\(idea.digest())",
+                                              lenses: idea.lenses, base: req, runner: runner)
+            try Task.checkCancellation()
+            report(.cast(seats))
+            report(.step("The roundtable is meeting…"))
+        }
+        while true {
+            do {
+                try Task.checkCancellation()   // replaced before it started: don't launch the CLI at all
+                let info = try await call(req, seats: seats, topic: topic, said: said, runner: runner, report: report)
+                return .success(try StreamParser.decodeTurn(info), session: table == nil ? info.sessionID : nil, seats: seats)
+            } catch ThinkError.failed(let m) where req.resume != nil && !m.isEmpty {
+                req.resume = nil   // the saved session may be gone; the prompt carries the full map. Once: nothing to resume now.
+            }
         }
     }
 
