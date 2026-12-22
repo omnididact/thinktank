@@ -94,7 +94,7 @@ struct Turn {
         let added = notes.map { "- \($0.question) \($0.answer)" }.joined(separator: "\n")
         return ThinkRequest(model: model, effort: effort,
                             prompt: Prompt.user(idea, kind, depth: deep ? .deep : .quick, lenses: lenses)
-                                + ProjectContext.section(idea.context, canRead: provider == .claude)
+                                + ProjectContext.section(idea.context, canRead: provider.readsFiles)
                                 + (added.isEmpty ? "" : "\n\nWHILE THE LAST TURN RAN, THE PERSON ADDED (their own words about the idea; use them):\n" + added),
                             resume: provider.resumes && table == nil ? idea.sessionID : nil, deep: deep,   // a meeting never resumes, so it isn't retried
                             dirs: idea.context.filter { var d: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &d) && d.boolValue })
