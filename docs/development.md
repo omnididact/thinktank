@@ -87,7 +87,7 @@ Raise both `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml` (u
 [release page](https://github.com/sparkle-project/Sparkle/releases) in `$SPARKLE`:
 
 ```sh
-V=0.1.1
+V=0.1.2
 xcodegen generate
 xcodebuild -project Thinktank.xcodeproj -scheme Thinktank -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build build
 mkdir -p build/release && rm -f build/release/*
