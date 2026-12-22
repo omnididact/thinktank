@@ -58,7 +58,41 @@ extension Idea {
         reopened = reopened.filter { node($0) != nil && isComplete($0, issues: issues) }
     }
 
-    mutating func reopen(_ id: String) { let t = top(of: id); reopened.insert(t); sealed.remove(t); updated = Date() }
+    // MARK: Decisions. Each applies its whole rule and returns what to grow the map from (nil: leave the map alone).
+
+    /// Answer a question or define a term.
+    mutating func choose(_ id: String, _ text: String, shuffle: Bool) -> String? {
+        guard let n = node(id) else { return nil }
+        pick(id, text, shuffle: shuffle)
+        return "\(n.title): \(text)"
+    }
+
+    /// The positive action for each kind: pick an option, accept a constraint or risk. Again on a kept node takes it back.
+    /// On the AI's choice it only confirms that one.
+    mutating func affirm(_ id: String) -> String? {
+        guard let i = nodes.firstIndex(where: { $0.id == id }) else { return nil }
+        let n = nodes[i]
+        if n.byAI { nodes[i].byAI = false; return nil }
+        toggleKeep(id)
+        if n.state == .kept { return nil }
+        guard n.kind == .risk else { return "Chose: \(n.title)" }
+        setAnswer(id, "Accepted")
+        return "Accepted the risk: \(n.title)"
+    }
+
+    /// Undo one of the AI's choices: the question opens again, the pick or acceptance is withdrawn.
+    mutating func reject(_ id: String) -> String? {
+        guard let n = node(id), n.byAI else { return nil }
+        if [.question, .term].contains(n.kind) { setAnswer(id, nil) }
+        else if n.state == .kept { toggleKeep(id) }
+        return nil
+    }
+
+    @discardableResult
+    mutating func reopen(_ id: String) -> String? {
+        let t = top(of: id); reopened.insert(t); sealed.remove(t); updated = Date()
+        return nil
+    }
 
     /// Claude's choices become the person's.
     mutating func acceptAI(in scope: String? = nil) {

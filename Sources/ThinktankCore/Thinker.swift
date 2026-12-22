@@ -339,15 +339,11 @@ final class Thinker: ObservableObject {
 
     func acceptAI(_ branch: String? = nil) { mutate("Accept the AI’s Choices") { $0.acceptAI(in: branch) } }
 
-    func reopen(_ id: String) { mutate("Reopen Branch") { $0.reopen(id) } }
+    func reopen(_ id: String) { decide("Reopen Branch") { $0.reopen(id) } }
 
-    /// Undo one of Claude's choices: the question opens again, the pick or acceptance is withdrawn.
     func rejectAI(_ id: String) {
-        guard let n = idea?.node(id), n.byAI else { return }
-        mutate("Undo the AI’s Choice") { i in
-            if [.question, .term].contains(n.kind) { i.setAnswer(id, nil); return }
-            if n.state == .kept { i.toggleKeep(id) }
-        }
+        guard idea?.node(id)?.byAI == true else { return }   // no empty undo step
+        decide("Undo the AI’s Choice") { $0.reject(id) }
     }
 
     /// The whole idea is complete: freeze it as the next version and start the next round from it.
@@ -648,24 +644,21 @@ final class Thinker: ObservableObject {
 
     /// Answer a question or define a term, typically by clicking one of the model's choices.
     func choose(_ id: String, _ text: String) {
-        guard let n = idea?.node(id) else { return }
-        mutate("Answer", seal: !autoThink) { $0.pick(id, text, shuffle: shuffleChoices) }
-        decided("\(n.title): \(text)")
+        guard idea?.node(id) != nil else { return }
+        decide("Answer") { $0.choose(id, text, shuffle: shuffleChoices) }
     }
 
     /// Option picked, constraint accepted, risk accepted: the positive action for each kind.
     func affirm(_ id: String) {
         guard let n = idea?.node(id) else { return }
-        if n.byAI {   // K on Claude's pick confirms just that one
-            mutate("Keep the AI’s Choice") { i in if let k = i.nodes.firstIndex(where: { $0.id == id }) { i.nodes[k].byAI = false } }
-            return
-        }
-        if n.state == .kept { toggleKeep(id); return }
-        mutate(n.kind == .option ? "Pick" : "Accept", seal: !autoThink) { i in
-            i.toggleKeep(id)
-            if n.kind == .risk { i.setAnswer(id, "Accepted") }
-        }
-        decided(n.kind == .risk ? "Accepted the risk: \(n.title)" : "Chose: \(n.title)")
+        decide(n.byAI ? "Keep the AI’s Choice" : n.state == .kept ? "Keep" : n.kind == .option ? "Pick" : "Accept") { $0.affirm(id) }
+    }
+
+    /// One of the idea's decisions, then the background turn it asks for.
+    private func decide(_ name: String, _ decision: (inout Idea) -> String?) {
+        var grow: String?
+        mutate(name, seal: grow == nil || !autoThink) { grow = decision(&$0) }   // `seal` is read after the decision
+        if let grow { decided(grow) }
     }
 
     private func decided(_ what: String) {
@@ -715,11 +708,11 @@ final class Thinker: ObservableObject {
     }
 
     /// `seal: false` when an update turn will follow (it seals the branch once it has added what the decision opens up).
-    private func mutate(_ name: String, seal: Bool = true, _ f: (inout Idea) -> Void) {
+    private func mutate(_ name: String, seal: @autoclosure () -> Bool = true, _ f: (inout Idea) -> Void) {
         guard var i = idea else { return }
         record(i, name)
         f(&i); i.normalizeReopened()
-        if seal { i.sealComplete() } else { i.sealed = i.sealed.filter { i.isComplete($0) } }
+        if seal() { i.sealComplete() } else { i.sealed = i.sealed.filter { i.isComplete($0) } }
         idea = i; relayout(); persist()
     }
 
