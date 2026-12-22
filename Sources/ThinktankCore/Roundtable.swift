@@ -8,7 +8,7 @@ struct Seat: Identifiable, Equatable, Codable {
     var brief: String = ""   // what this specialist knows that matters here
     var id: String { role }
     /// Nobody picked yet: a specialist is chosen for the idea when the table meets.
-    var isOpen: Bool { role.hasPrefix("Specialist ") }
+    var isOpen: Bool { role.range(of: #"^Specialist [0-9]+$"#, options: .regularExpression) != nil }   // only `open`'s own names: "Specialist nurse" is a person
     static func open(_ i: Int) -> String { "Specialist \(i + 1)" }
 }
 

@@ -550,6 +550,19 @@ final class ThinkerTests: XCTestCase {
         XCTAssertTrue(r.calls[2].deep, "an explicit action keeps the chosen depth")
     }
 
+    func testUndoingAnAcceptedRiskReopensIt() async {
+        let (t, _, _) = make([ok("S1", turn([n("n1", "root", .risk)]))])
+        t.autoThink = false
+        t.submit("idea"); await settle(t)
+        t.affirm("t1-n1")
+        XCTAssertEqual(t.idea?.node("t1-n1")?.clarity, .decided)
+        XCTAssertNil(t.next)
+        t.affirm("t1-n1")   // the card's Undo button
+        XCTAssertEqual(t.idea?.node("t1-n1")?.clarity, .open, "the map shows the risk as undecided")
+        XCTAssertNil(t.idea?.node("t1-n1")?.answer)
+        XCTAssertEqual(t.next?.node, "t1-n1", "the risk is waiting for a decision again")
+    }
+
     func testExplicitActionReplacesABackgroundUpdate() async {
         let (t, r, _) = make([ok("S1", turn([n("n1"), n("n2")])), ok("S1", turn([n("late")])), ok("S1", turn([n("mine", "t1-n1")]))])
         t.submit("idea"); await settle(t)
@@ -673,6 +686,23 @@ final class ThinkerTests: XCTestCase {
         XCTAssertTrue(r.calls[3].prompt.contains("Why it might be wrong: r"))
         XCTAssertTrue(t.briefMarkdown()?.contains("Spun out of: What if?") ?? false)
         XCTAssertTrue(t.briefHTML()?.contains("<svg") ?? false)
+    }
+
+    func testDecisionsMadeDuringAConnectionSearchAreActedOnWhenItEnds() async {
+        let found = ResultInfo(sessionID: nil, isError: false, text: "", structured: try! JSONEncoder().encode(BridgeResult(profiles: [], bridges: [])), cost: nil)
+        for search in [Result<ResultInfo, ThinkError>.success(found), .failure(.failed("offline"))] {
+            let (t, r, _) = make([ok("S1", turn([n("n1")])), ok("S2", turn([n("n1", "root", .question)])), search, ok("S2", turn([n("n2", "t1-n1")]))])
+            t.submit("idea one"); await settle(t)
+            t.newIdea(); t.submit("idea two"); await settle(t)
+            t.findBridges(between: t.ideas.map(\.id))
+            t.choose("t1-n1", "Me")
+            XCTAssertEqual(r.calls.count, 2, "the search is still running")
+            await settle(t)
+            XCTAssertEqual(r.calls.count, 4, "the decision got its own turn after the search")
+            XCTAssertTrue(r.calls.last!.prompt.contains("ACTION: update") && r.calls.last!.prompt.contains(": Me"))
+            XCTAssertNotNil(t.idea?.node("t2-n2"), "the map grew from the decision")
+            if case .failure = search { XCTAssertEqual(t.error, "offline", "the search's error stays on screen") }
+        }
     }
 
     func testUndoRedoWalksMapChangesAndTurns() async {
@@ -1152,6 +1182,21 @@ struct CastRunner: Thinking {
     }
 }
 
+/// Runs whole meetings: seats the next pick each time it's asked to cast, and lets TableRunner do the talking.
+final class MeetingRunner: Thinking, @unchecked Sendable {
+    private let lock = NSLock()
+    private var picks: [String]
+    private var casts = 0
+    private let table = TableRunner()
+    var castCalls: Int { lock.withLock { casts } }
+    init(picks: [String]) { self.picks = picks }
+    func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
+        guard request.system == Roundtable.castSystem else { return try await table.run(request, onEvent: onEvent) }
+        let pick = lock.withLock { casts += 1; return picks.removeFirst() }
+        return try await CastRunner(roles: [pick]).run(request, onEvent: onEvent)
+    }
+}
+
 final class RoundtableTests: XCTestCase {
     let claude = ProviderStatus(provider: .claude, state: .ready, models: [ModelOption(provider: .claude, slug: "claude-opus-5-5", name: "Opus", efforts: ["low", "medium"])])
     let gemini = ProviderStatus(provider: .gemini, state: .ready, models: [ModelOption(provider: .gemini, slug: "pro", name: "Pro")])
@@ -1451,6 +1496,26 @@ final class TableAndContextTests: XCTestCase {
         t.seatCount = 1
         XCTAssertEqual(t.seats.count, 1)
         try? FileManager.default.removeItem(at: dir)
+    }
+
+    @MainActor func testAJobTitleBeginningWithSpecialistKeepsItsSeatAtTheNextMeeting() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = MeetingRunner(picks: ["Specialist nurse", "Someone else"])
+        let store = IdeaStore(dir: dir)
+        let t = Thinker(runner: runner, store: store, defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        t.seatCount = 1; t.tableRounds = 1   // one seat: a solo table whatever providers this Mac has
+        func meet(_ text: String) async throws {
+            t.depth = .roundtable; t.submit(text)
+            while t.isThinking { try await Task.sleep(nanoseconds: 5_000_000) }
+            XCTAssertNil(t.error)
+        }
+        try await meet("a ward handover app")
+        XCTAssertEqual(t.seats.map(\.role), ["Specialist nurse"])
+        XCTAssertEqual(store.list().first?.cast, [CastRole(role: "Specialist nurse", brief: "You know Specialist nurse.")])   // saved with the idea
+        try await meet("make it work offline")
+        XCTAssertEqual(t.seats.map(\.role), ["Specialist nurse"])
+        XCTAssertEqual(runner.castCalls, 1)   // nobody is picked again
     }
 
     func testChairVerdictSaysWhatAgreedAndWhatSplit() {
