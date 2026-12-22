@@ -347,7 +347,6 @@ final class Thinker: ObservableObject {
         mutate("Undo the AI’s Choice") { i in
             if [.question, .term].contains(n.kind) { i.setAnswer(id, nil); return }
             if n.state == .kept { i.toggleKeep(id) }
-            if n.kind == .risk { i.setAnswer(id, nil) }
         }
     }
 
