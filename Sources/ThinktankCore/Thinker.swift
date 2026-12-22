@@ -423,7 +423,8 @@ final class Thinker: ObservableObject {
             idea?.table.append(TableMessage(round: round, role: .you, model: "", text: said))   // you're at the table too
         }
         if !background && !depthLocked { depth = .quick }   // Deep and Roundtable were for this message only
-        error = nil; research = []; resetProgress()
+        if !continuing { error = nil }   // a seat that dropped out last round stays reported
+        research = []; resetProgress()
         if replacing { relayout() }   // the replaced turn's draft nodes leave the map
         isThinking = true; isBackground = background
         step(background ? "Updating from your choices…"
@@ -476,9 +477,10 @@ final class Thinker: ObservableObject {
         guard id == runID else { return }
         switch outcome {
         case .success(let turn, let session):
-            let met = tableLive
+            let met = tableLive, dropped = meeting?.warning
             if met { flushLive(); idea?.table += meeting?.close(turn) ?? [] }
             finish(turn, session: session, cause: cause, addNodes: addNodes)
+            if let dropped { error = dropped }
             if met, Roundtable.keepsGoing(turn, round: tableRound, limit: tableRounds) { run(.deeper, continuing: true) }
         case .failure(let message): finishFailed(message)
         case .cancelled: finishFailed(nil)

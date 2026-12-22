@@ -372,7 +372,7 @@ enum Roundtable {
 
     /// Where a seat is in the round.
     enum SeatState: Equatable, Sendable {
-        case waiting, thinking, proposed([String]), failed, replying, replied, quiet
+        case waiting, thinking, proposed([String]), failed(String), replying, replied, quiet
         var label: String {
             switch self {
             case .waiting: return "Waiting"
@@ -436,6 +436,15 @@ enum Roundtable {
             }
             guard let i = scouts.firstIndex(where: { $0.id == role }) else { return }
             scouts[i].seat = state
+        }
+
+        /// Seats that dropped out of this round and why, to tell the person.
+        var warning: String? {
+            let out = scouts.compactMap { s -> String? in
+                guard case .failed(let why) = s.seat else { return nil }
+                return "\(s.lens) couldn’t answer: \(why.clipped(160))"
+            }
+            return out.isEmpty ? nil : out.joined(separator: "\n")
         }
 
         /// Seats that have the floor but not yet a word up.
@@ -571,7 +580,7 @@ enum Roundtable {
                         onSeat(seat.role, .proposed(t.nodes.map { $0.label ?? $0.title }))
                         return (i, t)
                     } catch {
-                        onSeat(seat.role, .failed)
+                        onSeat(seat.role, .failed(error.localizedDescription))
                         return (i, nil)
                     }
                 }

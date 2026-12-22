@@ -1532,6 +1532,22 @@ final class TableAndContextTests: XCTestCase {
         XCTAssertEqual(runner.castCalls, 1)   // nobody is picked again
     }
 
+    @MainActor func testASeatThatCannotAnswerIsReported() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = TableRunner()
+        let t = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        t.scanned = true; t.seatCount = 2; t.tableRounds = 1
+        t.rename(Seat.open(0), to: "Baker"); t.rename(Seat.open(1), to: "Miller")
+        t.cast("Baker", as: ModelOption(provider: .gemini, slug: "a", name: "A"))
+        t.cast("Miller", as: ModelOption(provider: .gemini, slug: "b", name: "B"))
+        runner.failing = ["gemini:b"]
+        t.depth = .roundtable
+        t.submit("a bakery")
+        while t.isThinking { await Task.yield() }
+        XCTAssertEqual(t.error, "Miller couldn’t answer: down")
+    }
+
     @MainActor func testAFailedMeetingRunsOnceAndKeepsWhatWasSaid() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("ideas")
         defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
@@ -1691,11 +1707,11 @@ final class MeetingTests: XCTestCase {
             }
         }
         try await meet(t, "keep it small")
-        XCTAssertNil(t.error)
+        XCTAssertEqual(t.error, "Miller couldn’t answer: down")
 
         let seen = box.value
         XCTAssertTrue(seen.live)
-        XCTAssertEqual(seen.seats, [.replied, .failed, .replied])
+        XCTAssertEqual(seen.seats, [.replied, .failed("down"), .replied])
         XCTAssertEqual(seen.status, ["Replied", "Couldn't answer", "Replied"])
         XCTAssertEqual(seen.lines.map(\.role), [.seat("Baker"), .seat("Grocer"), .seat("Baker"), .seat("Grocer")])
         XCTAssertEqual(seen.lines.first?.proposals, ["From gemini:a"])
