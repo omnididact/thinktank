@@ -8,6 +8,7 @@ struct Scout: Identifiable, Equatable {
     var status: String
     var done = false
     var model: String? = nil   // a roundtable seat: who plays it, for its avatar
+    var seat: Roundtable.SeatState? = nil   // and where it is in the round
 }
 
 enum CanvasMode: Equatable { case idea, territory }
@@ -32,7 +33,9 @@ final class Thinker: ObservableObject {
     @Published private(set) var ideas: [Idea] = []
     @Published private(set) var territory = Territory()
     @Published private(set) var status: String?
-    @Published private(set) var scouts: [Scout] = []
+    /// What is shown around the idea while it's thought about: a meeting's seats, else Deep mode's scouts.
+    var scouts: [Scout] { meeting?.scouts ?? research }
+    @Published private(set) var research: [Scout] = []
     @Published private(set) var layout = TreeLayout.Result()
     @Published private(set) var isThinking = false
     @Published private(set) var isBackground = false
@@ -132,19 +135,11 @@ final class Thinker: ObservableObject {
         refreshSeats()
     }
 
-    /// Models follow the ready providers until the person picks one. Specialists stay the ones picked for this idea; seats
-    /// nobody was picked for yet are open until the table meets.
+    /// Seats the table from the providers ready now (see `Roundtable.seating`).
     func refreshSeats() {
         guard !freeOnly || isLocal || !freeModels.isEmpty else { seats = []; return }   // nobody free to seat
-        let cast = idea?.cast ?? []
-        let who = cast.count == seatCount ? cast : seats.count == seatCount ? seats.map { CastRole(role: $0.role, brief: $0.brief) }
-            : (0..<seatCount).map { CastRole(role: Seat.open($0)) }
-        var fresh = Roundtable.defaultSeats(current: model, ready: freeOnly ? [] : readyProviders, roles: who.map(\.role), free: freeOnly ? freeModels : [])
-        for i in fresh.indices {
-            fresh[i].brief = who[i].brief
-            if seatsCast, seats.count == fresh.count { fresh[i].model = seats[i].model; fresh[i].effort = seats[i].effort }
-        }
-        seats = fresh
+        seats = Roundtable.seating(seatCount, cast: idea?.cast ?? [], seated: seats, recast: seatsCast,
+                                   current: model, ready: freeOnly ? [] : readyProviders, free: freeOnly ? freeModels : [])
     }
 
     /// A fresh table: default models, and new specialists picked next time it meets.
@@ -156,7 +151,7 @@ final class Thinker: ObservableObject {
         refreshSeats()
     }
 
-    private func keepCast() { idea?.cast = seats.contains(where: \.isOpen) ? [] : seats.map { CastRole(role: $0.role, brief: $0.brief) } }
+    private func keepCast() { idea?.cast = Roundtable.castRoles(seats) }
 
     // MARK: Waiting
 
@@ -221,8 +216,7 @@ final class Thinker: ObservableObject {
         }
     }
 
-    /// Who chairs this table: a solo table is one call on its seats' model; a mixed one is chaired by the picked model.
-    func chairModel(_ seats: [Seat]) -> String { Roundtable.isSolo(seats) ? seats.first?.model ?? model : model }
+    func chairModel(_ seats: [Seat]) -> String { Roundtable.chairModel(seats, picked: model) }
     /// The picked effort belongs to the picked model; a recast solo table brings its own.
     private func chairEffort(_ seats: [Seat]) -> String {
         if let s = seats.first, chairModel(seats) != model { return s.effort }
@@ -250,13 +244,13 @@ final class Thinker: ObservableObject {
                             files: files, location: location, chips: Array(chips))
     }
 
-    /// The table is meeting right now (its transcript is live).
-    @Published private(set) var tableLive = false
+    /// The round on screen; kept after it ends so its seats stay around the idea.
+    @Published private(set) var meeting: Roundtable.Meeting?
+    var tableLive: Bool { meeting?.isLive ?? false }
     /// This round's lines while they're being typed; they join the idea's table when the round ends.
-    @Published private(set) var liveTable: [TableMessage] = []
+    var liveTable: [TableMessage] { meeting?.lines ?? [] }
     /// Lines in `liveTable` still being typed.
-    @Published private(set) var liveTyping: Set<UUID> = []
-    private var liveKeys: [String: UUID] = [:]
+    var liveTyping: Set<UUID> { meeting?.typing ?? [] }
     private var livePending: [Roundtable.LiveLine] = []
     private var liveFlushing = false
 
@@ -387,8 +381,8 @@ final class Thinker: ObservableObject {
     /// Cancels the running turn and forgets it, so a late reply can't land in another idea.
     func stop() {
         task?.cancel(); task = nil; runID += 1; pendingDecisions = []
-        isThinking = false; isBackground = false; scouts = []; tableLive = false
-        livePending = []; liveTable = []; liveTyping = []; liveKeys = [:]
+        isThinking = false; isBackground = false; meeting = nil; research = []
+        livePending = []
         if startedAt != nil { resetProgress(); startedAt = nil; relayout() }
     }
 
@@ -408,23 +402,22 @@ final class Thinker: ObservableObject {
         let round = (current.table.map(\.round).max() ?? 0) + 1
         let notes = waitNotes
         let turn = assemble(current, kind, wantsDeep: wantsDeep, notes: notes, round: meeting ? round : nil)
-        tableLive = meeting
-        livePending = []; liveTable = []; liveTyping = []; liveKeys = [:]
+        self.meeting = meeting ? Roundtable.Meeting(round: round, seats: seats, picked: model) : nil
+        livePending = []
         if meeting, !continuing {
             switch kind {
             case .seed(let said), .steer(let said, _):
-                idea?.table.append(TableMessage(round: round, role: "You", model: "", text: said))   // you're at the table too
+                idea?.table.append(TableMessage(round: round, role: .you, model: "", text: said))   // you're at the table too
             default: break
             }
         }
         if !background && !depthLocked { depth = .quick }   // Deep and Roundtable were for this message only
-        error = nil; scouts = []; resetProgress()
+        error = nil; research = []; resetProgress()
         if replacing { relayout() }   // the replaced turn's draft nodes leave the map
         isThinking = true; isBackground = background
         step(background ? "Updating from your choices…"
              : meeting ? (Roundtable.isSolo(seats) ? "The roundtable is meeting in \(Provider.parse(turn.model).provider.name)…" : "\(seats.count) seats taking turns…")
              : "Asking \(provider.name)…")
-        if meeting { seatScouts(seats) }
         timingKey = background ? nil : (meeting ? "table:" : "") + turn.model
         waitNotes = []
         let cause = Self.cause(of: kind, in: current, background: background)
@@ -436,16 +429,16 @@ final class Thinker: ObservableObject {
             await self.scanProviders()
             guard self.runID == id else { throw CancellationError() }
             if let why = self.noFreeModel { throw ThinkError.failed(why) }
-            if meeting { self.seatScouts(self.seats) }
+            if meeting { self.meeting?.seat(self.seats, picked: self.model) }
             let found = self.assemble(current, kind, wantsDeep: wantsDeep, notes: notes, round: meeting ? round : nil)
             if !background { self.timingKey = (meeting ? "table:" : "") + found.model }   // the scan may have changed the model
             return found
         }
         task = Task { [weak self, runner] in
             let outcome = await turn.run(runner, scan: scan) { p in
-                if self?.runID == id { self?.show(p, round: round) }
+                if self?.runID == id { self?.show(p) }
             }
-            self?.apply(outcome, run: id, round: round, cause: cause, addNodes: addNodes)
+            self?.apply(outcome, run: id, cause: cause, addNodes: addNodes)
         }
     }
 
@@ -457,50 +450,36 @@ final class Thinker: ObservableObject {
              table: round.map { Turn.Table(seats: seats, round: $0, crosstalk: crosstalk) })
     }
 
-    private func show(_ p: Turn.Progress, round: Int) {
+    private func show(_ p: Turn.Progress) {
         switch p {
         case .step(let s): step(s)
         case .event(let e): handle(e)
-        case .cast(let picked): seats = picked; keepCast(); seatScouts(picked)
-        case .line(let line, let seats): live(line, round: round, seats: seats)
-        case .seat(let role, let status, let done, let proposed, let seats): seatStatus(role, status, done, proposed, seats: seats)
+        case .cast(let picked): seats = picked; keepCast(); meeting?.seat(picked, picked: model)
+        case .line(let line): live(line)
+        case .seat(let role, let state):
+            if case .proposed = state { flushLive() }   // its opening line is in before its proposals are pinned to it
+            meeting?.move(role, to: state)
         }
     }
 
     /// Applies a turn's one outcome to the idea; a replaced or stopped turn's is ignored.
-    private func apply(_ outcome: Turn.Outcome, run id: Int, round: Int, cause: String?, addNodes: Bool) {
+    private func apply(_ outcome: Turn.Outcome, run id: Int, cause: String?, addNodes: Bool) {
         guard id == runID else { return }
         switch outcome {
-        case .success(let turn, let session, let seats):
-            let meeting = tableLive
-            if meeting { recordChair(turn, round: round, seats: seats) }
+        case .success(let turn, let session, _):
+            let met = tableLive
+            if met { flushLive(); idea?.table += meeting?.close(turn) ?? [] }
             finish(turn, session: session, cause: cause, addNodes: addNodes)
-            if meeting, Self.tableKeepsGoing(turn, round: tableRound, limit: tableRounds) { run(.deeper, continuing: true) }
+            if met, Roundtable.keepsGoing(turn, round: tableRound, limit: tableRounds) { run(.deeper, continuing: true) }
         case .failure(let message): finishFailed(message)
         case .cancelled: finishFailed(nil)
         }
     }
 
-    private func seatScouts(_ seats: [Seat]) {
-        scouts = Roundtable.isSolo(seats) || seats.contains(where: \.isOpen) ? [] : seats.map { s in Scout(id: s.role, lens: s.role, status: "Waiting", model: s.model) }
-    }
-
-    private func seatStatus(_ role: String, _ status: String, _ done: Bool, _ proposed: TurnResult?, seats: [Seat]) {
-        if let t = proposed {
-            flushLive()   // its opening line is in before its proposals are pinned to it
-            if let id = liveKeys["o-\(role)"], let i = liveTable.firstIndex(where: { $0.id == id }) {
-                liveTable[i].proposals = t.nodes.map { $0.label ?? $0.title }
-            }
-        }
-        guard let i = scouts.firstIndex(where: { $0.id == role }) else { return }
-        scouts[i].status = status; scouts[i].done = done
-    }
-
     /// A line arrived or grew. Tokens come dozens a second from several seats at once, so they're applied in batches
     /// about ten times a second; redrawing the window for each one made everything stutter.
-    private func live(_ line: Roundtable.LiveLine, round: Int, seats: [Seat]) {
+    private func live(_ line: Roundtable.LiveLine) {
         livePending.append(line)
-        liveRound = (round, seats)
         guard !liveFlushing else { return }
         liveFlushing = true
         Task { @MainActor [weak self] in
@@ -508,48 +487,12 @@ final class Thinker: ObservableObject {
             self?.flushLive()
         }
     }
-    private var liveRound: (Int, [Seat])?
 
     private func flushLive() {
         liveFlushing = false
-        guard !livePending.isEmpty, let (round, seats) = liveRound else { return }
-        let cast = Roundtable.personas(seats.map(\.role))
-        var table = liveTable, typing = liveTyping
-        for l in livePending {
-            if let id = liveKeys[l.key], let i = table.firstIndex(where: { $0.id == id }) {
-                table[i].text = l.text; table[i].to = l.to
-                if l.done { typing.remove(id) } else { typing.insert(id) }
-            } else {
-                let m = TableMessage(round: round, role: l.role, model: seats.first { $0.role == l.role }?.model ?? chairModel(seats),
-                                     text: l.text, name: cast[l.role]?.name, to: l.to)
-                liveKeys[l.key] = m.id; table.append(m)
-                if !l.done { typing.insert(m.id) }
-            }
-        }
+        guard !livePending.isEmpty else { return }
+        meeting?.hear(livePending)
         livePending = []
-        liveTable = table; liveTyping = typing
-    }
-
-    /// The chair's verdict closes the round. A solo cast has no separate seat calls, so each seat's part is read off
-    /// the lens of the nodes it raised.
-    private func recordChair(_ turn: TurnResult, round: Int, seats: [Seat]) {
-        flushLive()
-        var lines = liveTable
-        if Roundtable.isSolo(seats) {   // one call: each seat's proposals are the nodes with its lens, on its first line
-            for s in seats {
-                let mine = turn.nodes.filter { $0.lens?.caseInsensitiveCompare(s.role) == .orderedSame }
-                if !mine.isEmpty, let i = lines.firstIndex(where: { $0.role == s.role }) { lines[i].proposals = mine.map { $0.label ?? $0.title } }
-            }
-        }
-        idea?.table += lines.filter { !$0.text.isEmpty }
-        idea?.table.append(TableMessage(round: round, role: "Chair", model: chairModel(seats), text: Roundtable.verdict(turn)))
-        liveTable = []; liveTyping = []; liveKeys = [:]
-    }
-
-    /// The table hands back to the person once it has something for them to decide: a split (a new question) or an
-    /// agreed answer to review. Otherwise it takes another round, up to the limit.
-    nonisolated static func tableKeepsGoing(_ turn: TurnResult, round: Int, limit: Int = Roundtable.maxRounds) -> Bool {
-        round < limit && turn.settle.isEmpty && !turn.nodes.contains { $0.kind == .question }
     }
 
     private func handle(_ e: StreamEvent) {
@@ -558,13 +501,13 @@ final class Thinker: ObservableObject {
         switch e {
         case .status(let s): step(s)
         case .scoutStarted(let id, let lens):
-            if !scouts.contains(where: { $0.id == id }) { scouts.append(Scout(id: id, lens: lens, status: "Starting…")) }
-            step("\(scouts.count) scout\(scouts.count == 1 ? "" : "s") exploring…")
+            if !research.contains(where: { $0.id == id }) { research.append(Scout(id: id, lens: lens, status: "Starting…")) }
+            step("\(research.count) scout\(research.count == 1 ? "" : "s") exploring…")
         case .scoutStatus(let id, let s):
-            if let i = scouts.firstIndex(where: { $0.id == id }) { scouts[i].status = s }
+            if let i = research.firstIndex(where: { $0.id == id }) { research[i].status = s }
         case .scoutFinished(let id):
-            if let i = scouts.firstIndex(where: { $0.id == id }) { scouts[i].done = true; scouts[i].status = "Reported" }
-            if !scouts.isEmpty && scouts.allSatisfy(\.done) { step("Merging the scouts' findings…") }
+            if let i = research.firstIndex(where: { $0.id == id }) { research[i].done = true; research[i].status = "Reported" }
+            if !research.isEmpty && research.allSatisfy(\.done) { step("Merging the scouts' findings…") }
         case .answerStarted:
             draftJSON = ""
             step("Writing the map…")
@@ -631,7 +574,7 @@ final class Thinker: ObservableObject {
         if let t = i.card?.title, !t.isEmpty { i.title = t }
         if !i.lenses.isEmpty { lenses = i.lenses }
         idea = i
-        task = nil; isThinking = false; isBackground = false; tableLive = false
+        task = nil; isThinking = false; isBackground = false
         resetProgress(); startedAt = nil
         refreshSeats()
         relayout(); persist()
@@ -640,9 +583,9 @@ final class Thinker: ObservableObject {
 
     private func finishFailed(_ message: String?) {
         let met = tableLive
-        error = message; task = nil; isThinking = false; isBackground = false; tableLive = false
-        flushLive(); idea?.table += liveTable.filter { !$0.text.isEmpty }; liveTable = []; liveTyping = []; liveKeys = [:]
-        scouts = []; resetProgress(); startedAt = nil; relayout()
+        error = message; task = nil; isThinking = false; isBackground = false
+        flushLive(); idea?.table += meeting?.adjourn() ?? []
+        meeting = nil; research = []; resetProgress(); startedAt = nil; relayout()
         if met { persist() }   // what was said at the table outlives the failure
     }
 
@@ -837,7 +780,7 @@ final class Thinker: ObservableObject {
         if isThinking { stop() }
         runID += 1
         let id = runID
-        error = nil; scouts = []; resetProgress(); isThinking = true
+        error = nil; meeting = nil; research = []; resetProgress(); isThinking = true
         step("Looking between \(chosen.count) ideas…")
         task = Task { [weak self] in
             do {

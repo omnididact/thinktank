@@ -31,6 +31,7 @@ One turn goes like this:
 | `Consequences`, `Completion` | conflicts, what to decide next, when a branch or the idea is complete, versions |
 | `Layout` | where every node sits; the same map always gives the same picture |
 | `Prompt`, `Roundtable`, `Bridges` | what the AI is asked and the JSON schemas for its answers |
+| `Roundtable` | also the whole meeting: seating, casting, who has the floor, the transcript and the verdict |
 | `Runner`, `Providers`, `Local` | finding and running each AI |
 | `Brief`, `Handoff` | everything that leaves the app, and what sharing strips out |
 

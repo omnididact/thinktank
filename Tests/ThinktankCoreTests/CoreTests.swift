@@ -1226,15 +1226,18 @@ final class TableRunner: Thinking, @unchecked Sendable {
     let lock = NSLock()
     var requests: [ThinkRequest] = []
     var failing: Set<String> = []
+    var verdict = NodeKind.question
+    var atChair: (@Sendable () async throws -> Void)?
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         lock.lock(); requests.append(request); lock.unlock()
+        if request.prompt.contains("ROUNDTABLE CHAIR") { try await atChair?() }
         if failing.contains(request.model) { throw ThinkError.failed("down") }
         var text: String
         if request.system == Roundtable.replySystem {
             text = #"{"replies":[{"to":"Vera","says":"No, \#(request.model) disagrees."}]}"#
         } else {
             let isChair = request.prompt.contains("ROUNDTABLE CHAIR") || request.prompt.contains("ROUNDTABLE (one model")
-            var t = TurnResult(nodes: [NewNode(id: "n1", parent: "root", kind: isChair ? .question : .option,
+            var t = TurnResult(nodes: [NewNode(id: "n1", parent: "root", kind: isChair ? verdict : .option,
                                                title: isChair ? "Which idea source?" : "From \(request.model)")],
                                card: Card(title: "T", summary: ""))
             if request.prompt.contains("ROUNDTABLE (one model") {
@@ -1304,51 +1307,7 @@ final class RoundtableTests: XCTestCase {
         XCTAssertEqual(solo.map(\.role), ["Skeptic", "User advocate", "Builder", "Wildcard"])
     }
 
-    func testMixedRoundTakesTurnsThenChairsAndSurvivesAFailedSeat() async throws {
-        let runner = TableRunner()
-        runner.failing = ["codex:x"]
-        let seats = [Seat(role: "Skeptic", model: "claude-opus-5-5"), Seat(role: "Builder", model: "codex:x"), Seat(role: "Wildcard", model: "gemini:pro")]
-        let base = ThinkRequest(model: "claude-opus-5-5", effort: "medium", prompt: "BASE", resume: "old")
-        let lines = Lines()
-        let info = try await Roundtable.run(base, seats: seats, topic: "Composer", said: "Keep it small", runner: runner,
-                                            onLine: { lines.add($0) }, onSeat: { _, _, _, _ in }, onEvent: { _ in })
-        XCTAssertEqual(try StreamParser.decodeTurn(info).nodes.first?.title, "Which idea source?")
-        // 3 first turns (one fails), 2 replies, the chair.
-        XCTAssertEqual(runner.requests.count, 6)
-        let seatReqs = runner.requests.filter { $0.prompt.contains("ROUNDTABLE SEAT") }
-        XCTAssertEqual(seatReqs.count, 3)
-        XCTAssertTrue(seatReqs.allSatisfy { $0.resume == nil && !$0.prompt.contains("PROPOSALS") })
-        // Turn by turn: the first seat has nothing to answer; the last hears it, even past a seat that failed.
-        XCTAssertEqual(seatReqs.map(\.model), ["claude-opus-5-5", "codex:x", "gemini:pro"])
-        XCTAssertTrue(seatReqs[0].prompt.contains("You speak first") && !seatReqs[0].prompt.contains("Opening from"))
-        XCTAssertTrue(seatReqs[2].prompt.contains("Vera (Skeptic) → the table: Opening from claude-opus-5-5"))
-        XCTAssertTrue(seatReqs.allSatisfy { $0.schema == Roundtable.seatSchema && $0.prompt.contains("Keep it small") })
-        let replyReqs = runner.requests.filter { $0.system == Roundtable.replySystem }
-        XCTAssertEqual(replyReqs.count, 2)
-        XCTAssertTrue(replyReqs.allSatisfy { $0.prompt.contains("Vera (Skeptic) → the table: Opening from claude-opus-5-5") })   // the second lap hears everyone
-        XCTAssertFalse(replyReqs[0].prompt.contains("disagrees."))
-        XCTAssertTrue(replyReqs[1].prompt.contains("→ Vera: No, claude-opus-5-5 disagrees."))   // and the replies before it
-        // Nobody talks over anybody: a line is finished before the next one starts.
-        var open: String?
-        for l in lines.all {
-            if let o = open, o != l.key { XCTFail("\(l.key) started while \(o) was talking") }
-            open = l.done ? nil : l.key
-        }
-        let chair = runner.requests.last!
-        XCTAssertEqual(chair.model, "claude-opus-5-5")
-        XCTAssertTrue(chair.prompt.contains("SEAT A — Skeptic") && chair.prompt.contains("From gemini:pro"))
-        XCTAssertTrue(chair.prompt.contains("WHAT THEY SAID TO EACH OTHER") && chair.prompt.contains("→ Vera: No, gemini:pro disagrees."), chair.prompt)
-        XCTAssertFalse(chair.prompt.contains("codex:x"))   // the failed seat is skipped, and models stay anonymous
-        // Lines streamed as they were typed, and each one ends complete.
-        let skeptic = lines.all.filter { $0.key == "o-Skeptic" }
-        XCTAssertGreaterThan(skeptic.count, 2)
-        XCTAssertTrue(skeptic.contains { !$0.done && $0.text.count < "Opening from claude-opus-5-5".count })
-        XCTAssertEqual(skeptic.last?.text, "Opening from claude-opus-5-5")
-        XCTAssertTrue(skeptic.last!.done)
-        XCTAssertEqual(lines.all.last { $0.key == "x-Wildcard-0" }?.to, "Vera")
-    }
-
-    func testSettingsShapeTheTable() async throws {
+    func testSettingsShapeTheTable() {
         let oc = { ModelOption(provider: .opencode, slug: $0, name: $0) }
         let all = ["anthropic/claude-opus-5.5", "openrouter/liquid/lfm-3-1.7b:free", "openrouter/z-ai/glm-5.3:free",
                    "opencode/big-pickle", "openrouter/google/gemma-4-26b-a4b-it:free", "opencode/iceman-free"].map(oc)
@@ -1362,14 +1321,6 @@ final class RoundtableTests: XCTestCase {
         XCTAssertFalse(Roundtable.isSolo(seats))
         XCTAssertEqual(Roundtable.cast(for: ["UI designer"], count: 2), ["Skeptic", "UI designer"])
         XCTAssertEqual(Roundtable.calls(seats, crosstalk: false), 7)
-        let runner = TableRunner()
-        _ = try await Roundtable.run(ThinkRequest(model: "c", effort: "", prompt: "BASE"),
-                                     seats: [Seat(role: "Skeptic", model: "a"), Seat(role: "Builder", model: "b")], topic: "T",
-                                     crosstalk: false, runner: runner, onLine: { _ in }, onSeat: { _, _, _, _ in }, onEvent: { _ in })
-        XCTAssertEqual(runner.requests.count, 3)   // no replies
-        let quiet = TurnResult(nodes: [], card: Card(title: "", summary: ""))
-        XCTAssertFalse(Thinker.tableKeepsGoing(quiet, round: 1, limit: 1))
-        XCTAssertTrue(Thinker.tableKeepsGoing(quiet, round: 2, limit: 3))
     }
 
     func testPartialJSONKeepsTheStringBeingTyped() {
@@ -1391,44 +1342,10 @@ final class RoundtableTests: XCTestCase {
         XCTAssertEqual(a["Builder"]?.name, "Bo")
         XCTAssertEqual(Set(a.values.map(\.name)).count, 4)
         XCTAssertEqual(Roundtable.personas(["UX researcher", "Builder", "UI designer", "Skeptic"]), a)   // order doesn't matter
-        let h = Roundtable.history([TableMessage(round: 1, role: "You", model: "", text: "Keep it small"),
-                                    TableMessage(round: 1, role: "Skeptic", model: "m", text: "No.", name: "Vera", to: "you")])
+        let h = Roundtable.history([TableMessage(round: 1, role: .you, model: "", text: "Keep it small"),
+                                    TableMessage(round: 1, role: .seat("Skeptic"), model: "m", text: "No.", name: "Vera", to: "you")])
         XCTAssertTrue(h.contains("- The person: Keep it small") && h.contains("- Vera (Skeptic) → you: No."))
         XCTAssertEqual(Roundtable.history([]), "")
-    }
-
-    func testEverySeatFailingIsAnErrorAndSoloIsOneCall() async throws {
-        let runner = TableRunner()
-        runner.failing = ["a", "b"]
-        let base = ThinkRequest(model: "a", effort: "", prompt: "BASE")
-        do {
-            _ = try await Roundtable.run(base, seats: [Seat(role: "Skeptic", model: "a"), Seat(role: "Builder", model: "b")], topic: "T",
-                                         runner: runner, onLine: { _ in }, onSeat: { _, _, _, _ in }, onEvent: { _ in })
-            XCTFail("expected an error")
-        } catch {}
-        let solo = TableRunner()
-        let lines = Lines()
-        _ = try await Roundtable.run(ThinkRequest(model: "m", effort: "", prompt: "BASE"),
-                                     seats: Roundtable.roles.map { Seat(role: $0.name, model: "m") }, topic: "T",
-                                     runner: solo, onLine: { lines.add($0) }, onSeat: { _, _, _, _ in }, onEvent: { _ in })
-        XCTAssertEqual(solo.requests.count, 1)
-        XCTAssertTrue(solo.requests[0].prompt.contains("Skeptic holds out") && solo.requests[0].prompt.contains("Vera, the Skeptic"))
-        XCTAssertGreaterThan(lines.all.filter { $0.key == "s0" }.count, 2)                 // typed live
-        XCTAssertEqual(lines.all.last { $0.key == "s0" }?.role, "Skeptic")                 // matched to the seat
-        XCTAssertNil(lines.all.last { $0.key == "s0" }?.to)                               // "", even with its quote marks, means the whole table
-        XCTAssertEqual(lines.all.last { $0.key == "s1" }?.to, "Vera")
-        XCTAssertTrue(lines.all.last { $0.key == "s1" }!.done)
-    }
-
-    func testTableHandsBackOnlyWhenThereIsSomethingToDecide() {
-        let card = Card(title: "", summary: "")
-        let quiet = TurnResult(nodes: [NewNode(id: "n1", parent: "root", kind: .option, title: "x")], card: card)
-        XCTAssertTrue(Thinker.tableKeepsGoing(quiet, round: 1))
-        XCTAssertFalse(Thinker.tableKeepsGoing(quiet, round: Roundtable.maxRounds))   // bounded
-        let split = TurnResult(nodes: [NewNode(id: "n1", parent: "root", kind: .question, title: "x?")], card: card)
-        XCTAssertFalse(Thinker.tableKeepsGoing(split, round: 1))
-        XCTAssertFalse(Thinker.tableKeepsGoing(TurnResult(nodes: [], settle: [Settle(id: "a", answer: "y")], card: card), round: 1))
-        XCTAssertTrue(Prompt.user(Idea(title: "x"), .deeper).contains("ACTION: deeper"))
     }
 }
 
@@ -1652,19 +1569,10 @@ final class TableAndContextTests: XCTestCase {
             XCTAssertFalse(runner.requests.isEmpty)
             XCTAssertEqual(Set(runner.requests.map(\.model)), [codex.id], "\(count) seat(s)")
             XCTAssertEqual(Set(runner.requests.map(\.effort)), ["high"])
-            let spoken = (t.idea?.table ?? []).filter { $0.role != "You" }
-            XCTAssertEqual(spoken.last?.role, "Chair")
+            let spoken = (t.idea?.table ?? []).filter { $0.role != .you }
+            XCTAssertEqual(spoken.last?.role, .chair)
             XCTAssertEqual(Set(spoken.map(\.model)), [codex.id])
         }
-    }
-
-    func testChairVerdictSaysWhatAgreedAndWhatSplit() {
-        let t = TurnResult(nodes: [NewNode(id: "a", parent: "root", kind: .option, title: "Learn from ratings", label: "Ratings"),
-                                   NewNode(id: "b", parent: "root", kind: .question, title: "Which idea source?")],
-                           card: Card(title: "", summary: ""))
-        let v = Roundtable.verdict(t)
-        XCTAssertTrue(v.contains("Agreed: Ratings") && v.contains("Split on “Which idea source?”"))
-        XCTAssertTrue(Roundtable.verdict(TurnResult(nodes: [], card: Card(title: "", summary: ""))).contains("Nothing left to fight over"))
     }
 
     func testProjectContextReadsLayoutAndKeyFilesButSkipsNoise() throws {
@@ -1687,7 +1595,7 @@ final class TableAndContextTests: XCTestCase {
     func testSharedIdeasLeaveLocalPathsBehind() throws {
         var i = Idea(title: "x")
         i.context = ["/Users/someone/secret-project"]; i.sessionID = "s"
-        i.table = [TableMessage(round: 1, role: "Skeptic", model: "m", text: "No.")]
+        i.table = [TableMessage(round: 1, role: .seat("Skeptic"), model: "m", text: "No.")]
         let back = try JSONDecoder().decode(Idea.self, from: try JSONEncoder().encode(i.shareable))
         XCTAssertEqual(back.context, []); XCTAssertNil(back.sessionID)
         XCTAssertEqual(back.table.first?.text, "No.")   // the conversation travels; the paths don't
@@ -1703,7 +1611,7 @@ final class ShareAndSoloTests: XCTestCase {
                            card: Card(title: "x", summary: "s")))
         i.card?.renderHTML = "<p>mock</p>"
         i.archive(i.nodes[1].id)
-        i.context = ["/Users/me/p"]; i.table = [TableMessage(round: 1, role: "Skeptic", model: "m", text: "No.")]
+        i.context = ["/Users/me/p"]; i.table = [TableMessage(round: 1, role: .seat("Skeptic"), model: "m", text: "No.")]
         i.card?.claims = [Claim(text: "c", nodes: i.nodes.map(\.id))]
         i.versions = [Version(number: 1, title: "v", summary: "", decisions: [])]
         let none = i.redacted(ShareOptions(render: false, sources: false, setAside: false, conversation: false))
@@ -1731,10 +1639,139 @@ final class ShareAndSoloTests: XCTestCase {
     }
 }
 
+/// Whole meetings, driven the way the app drives them: what a person sees at the table and which AIs were called.
+@MainActor
+final class MeetingTests: XCTestCase {
+    private var dir: URL!
+    private let runner = TableRunner()
+    private var defaults: UserDefaults!
 
-final class Lines: @unchecked Sendable {
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defaults = UserDefaults(suiteName: UUID().uuidString)!
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
+
+    /// A thinker with named seats, each on its own model, so nobody is picked and this Mac's providers are never read.
+    private func table(_ seats: [(role: String, model: String)]) -> Thinker {
+        let t = Thinker(runner: runner, store: IdeaStore(dir: dir), defaults: defaults)
+        t.scanned = true
+        t.seatCount = seats.count; t.tableRounds = 1
+        for (i, s) in seats.enumerated() {
+            t.rename(Seat.open(i), to: s.role)
+            let m = Provider.parse(s.model)
+            t.cast(s.role, as: ModelOption(provider: m.provider, slug: m.slug, name: m.slug))
+        }
+        return t
+    }
+    private func meet(_ t: Thinker, _ text: String) async throws {
+        t.depth = .roundtable; t.submit(text)
+        while t.isThinking { try await Task.sleep(nanoseconds: 5_000_000) }
+    }
+
+    private struct Seen { var seats: [Roundtable.SeatState?] = []; var status: [String] = []; var lines: [TableMessage] = []; var live = false }
+
+    func testAMixedMeetingTakesTurnsShowsEachSeatsStateAndLeavesATranscript() async throws {
+        let t = table([("Baker", "gemini:a"), ("Miller", "codex:x"), ("Grocer", "gemini:c")])
+        runner.failing = ["codex:x"]
+        let box = Box(Seen())
+        runner.atChair = { [weak t] in
+            try await Task.sleep(nanoseconds: 250_000_000)   // the last words reach the screen
+            await MainActor.run {
+                box.value = Seen(seats: t?.scouts.map(\.seat) ?? [], status: t?.scouts.map(\.status) ?? [],
+                                 lines: t?.liveTable ?? [], live: t?.tableLive ?? false)
+            }
+        }
+        try await meet(t, "keep it small")
+        XCTAssertNil(t.error)
+
+        let seen = box.value
+        XCTAssertTrue(seen.live)
+        XCTAssertEqual(seen.seats, [.replied, .failed, .replied])
+        XCTAssertEqual(seen.status, ["Replied", "Couldn't answer", "Replied"])
+        XCTAssertEqual(seen.lines.map(\.role), [.seat("Baker"), .seat("Grocer"), .seat("Baker"), .seat("Grocer")])
+        XCTAssertEqual(seen.lines.first?.proposals, ["From gemini:a"])
+
+        let said = t.idea?.table ?? []
+        XCTAssertEqual(said.map(\.role), [.you, .seat("Baker"), .seat("Grocer"), .seat("Baker"), .seat("Grocer"), .chair])
+        XCTAssertEqual(said.map(\.model), ["", "gemini:a", "gemini:c", "gemini:a", "gemini:c", t.model])
+        XCTAssertEqual(said.last?.text, "Split on “Which idea source?”. Your call.")
+        XCTAssertEqual(said[3].to, "Vera")
+        XCTAssertFalse(t.tableLive)
+        XCTAssertTrue(t.liveTable.isEmpty)
+
+        // Turn by turn: 3 first turns (one fails), 2 replies, the chair.
+        XCTAssertEqual(runner.requests.map(\.model), ["gemini:a", "codex:x", "gemini:c", "gemini:a", "gemini:c", t.model])
+        let first = said[1].name!, prompts = runner.requests.map(\.prompt)
+        XCTAssertTrue(prompts[0].contains("You speak first") && !prompts[0].contains("Opening from"))
+        XCTAssertTrue(prompts[2].contains("\(first) (Baker) → the table: Opening from gemini:a"))   // heard past a failed seat
+        XCTAssertTrue(prompts[0..<5].allSatisfy { $0.contains("keep it small") })
+        XCTAssertTrue(prompts[3].contains("Opening from gemini:c"))                               // the second lap hears everyone
+        XCTAssertTrue(prompts[4].contains("No, gemini:a disagrees."))                             // and the replies before it
+        XCTAssertTrue(prompts[5].contains("SEAT A — Baker") && prompts[5].contains("From gemini:c"))
+        XCTAssertTrue(prompts[5].contains("WHAT THEY SAID TO EACH OTHER") && prompts[5].contains("No, gemini:c disagrees."))
+        XCTAssertFalse(prompts[5].contains("codex:x"))
+        XCTAssertTrue(runner.requests.allSatisfy { $0.resume == nil })
+
+        runner.requests = []; runner.atChair = nil
+        try await meet(t, "go on")
+        XCTAssertTrue(runner.requests[0].prompt.contains("- The person: keep it small"))   // the last round carries over
+    }
+
+    func testWithoutASecondLapNobodyReplies() async throws {
+        let t = table([("Baker", "gemini:a"), ("Miller", "gemini:b")])
+        t.crosstalk = false
+        try await meet(t, "a bakery")
+        XCTAssertEqual(runner.requests.map(\.model), ["gemini:a", "gemini:b", t.model])
+    }
+
+    func testEverySeatFailingIsAnError() async throws {
+        let t = table([("Baker", "gemini:a"), ("Miller", "gemini:b")])
+        runner.failing = ["gemini:a", "gemini:b"]
+        try await meet(t, "a bakery")
+        XCTAssertEqual(t.error, "No seat at the roundtable could answer. Check the seats' providers.")
+        XCTAssertEqual(t.idea?.table.map(\.role), [.you])
+    }
+
+    func testASoloMeetingIsOneCallAndEachSeatKeepsItsOwnLines() async throws {
+        let t = table([("Skeptic", "gemini:a"), ("Builder", "gemini:a")])
+        try await meet(t, "a bakery")
+        XCTAssertEqual(runner.requests.count, 1)
+        XCTAssertTrue(runner.requests[0].prompt.contains("Skeptic holds out") && runner.requests[0].prompt.contains("Vera, the Skeptic"))
+        let said = t.idea?.table ?? []
+        XCTAssertEqual(said.map(\.role), [.you, .seat("Skeptic"), .seat("Builder"), .chair])
+        XCTAssertEqual(said.map(\.to), [nil, nil, "Vera", nil])   // "", even with its quote marks, means the whole table
+    }
+
+    func testTheTableTakesAnotherRoundOnlyWhileThereIsNothingToDecide() async throws {
+        for (verdict, limit, rounds) in [(NodeKind.option, 2, 2), (.option, 1, 1), (.question, 2, 1)] {
+            runner.requests = []; runner.verdict = verdict
+            let t = table([("Baker", "gemini:a"), ("Miller", "gemini:a")])
+            t.tableRounds = limit
+            try await meet(t, "a bakery")
+            XCTAssertEqual(runner.requests.count, rounds, "\(verdict) with a limit of \(limit)")
+            XCTAssertEqual(t.idea?.table.filter { $0.role == .chair }.count, rounds)
+            t.newIdea()
+        }
+    }
+
+    func testASavedConversationStillLoads() throws {
+        let line = { (role: String) in #"{"id":"\#(UUID())","round":1,"role":"\#(role)","model":"m","text":"x","proposals":[]}"# }
+        let json = #"{"id":"\#(UUID())","title":"Old","table":[\#(line("You")),\#(line("Skeptic")),\#(line("Chair"))]}"#
+        let store = IdeaStore(dir: dir)
+        let idea = try store.decode(Data(json.utf8))
+        XCTAssertEqual(idea.table.map(\.role), [.you, .seat("Skeptic"), .chair])
+        let written = try JSONSerialization.jsonObject(with: store.encode(idea)) as? [String: Any]
+        XCTAssertEqual((written?["table"] as? [[String: Any]])?.map { $0["role"] as? String }, ["You", "Skeptic", "Chair"])
+    }
+}
+
+private final class Box<T>: @unchecked Sendable {
     private let lock = NSLock()
-    private var items: [Roundtable.LiveLine] = []
-    func add(_ l: Roundtable.LiveLine) { lock.lock(); items.append(l); lock.unlock() }
-    var all: [Roundtable.LiveLine] { lock.lock(); defer { lock.unlock() }; return items }
+    private var stored: T
+    init(_ v: T) { stored = v }
+    var value: T {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
 }

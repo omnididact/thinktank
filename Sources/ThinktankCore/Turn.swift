@@ -24,8 +24,8 @@ struct Turn {
         case step(String)
         case event(StreamEvent)
         case cast([Seat])       // specialists were picked for the open seats
-        case line(Roundtable.LiveLine, [Seat])
-        case seat(role: String, status: String, done: Bool, proposed: TurnResult?, [Seat])
+        case line(Roundtable.LiveLine)
+        case seat(role: String, Roundtable.SeatState)
     }
 
     enum Outcome {
@@ -83,9 +83,9 @@ struct Turn {
         guard let table else { return try await runner.run(req, onEvent: onEvent) }
         return try await Roundtable.run(req, seats: seats, topic: topic, history: Roundtable.history(idea.table), said: said,
                                         crosstalk: table.crosstalk, runner: runner, onLine: { line in
-            Task { @MainActor in report(.line(line, seats)) }
-        }, onSeat: { role, status, done, proposed in
-            Task { @MainActor in report(.seat(role: role, status: status, done: done, proposed: proposed, seats)) }
+            Task { @MainActor in report(.line(line)) }
+        }, onSeat: { role, state in
+            Task { @MainActor in report(.seat(role: role, state)) }
         }, onEvent: onEvent)
     }
 

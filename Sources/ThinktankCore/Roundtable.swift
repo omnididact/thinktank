@@ -98,6 +98,36 @@ enum Roundtable {
 
     static let maxRounds = 2   // default: automatic rounds before the table must hand back to the person
 
+    /// The table hands back to the person once it has something for them to decide: a split (a new question) or an
+    /// agreed answer to review. Otherwise it takes another round, up to the limit.
+    static func keepsGoing(_ turn: TurnResult, round: Int, limit: Int) -> Bool {
+        round < limit && turn.settle.isEmpty && !turn.nodes.contains { $0.kind == .question }
+    }
+
+    // MARK: Seating
+
+    /// Who sits now. Specialists stay the ones picked for this idea (`cast`), else the ones already seated; seats nobody
+    /// was picked for yet are open until the table meets. Models follow the ready providers unless the person `recast` one.
+    static func seating(_ count: Int, cast: [CastRole], seated: [Seat], recast: Bool,
+                        current: String, ready: [ProviderStatus], free: [ModelOption]) -> [Seat] {
+        let who = cast.count == count ? cast : seated.count == count ? seated.map { CastRole(role: $0.role, brief: $0.brief) }
+            : (0..<count).map { CastRole(role: Seat.open($0)) }
+        var out = defaultSeats(current: current, ready: ready, roles: who.map(\.role), free: free)
+        for i in out.indices {
+            out[i].brief = who[i].brief
+            if recast, seated.count == out.count { out[i].model = seated[i].model; out[i].effort = seated[i].effort }
+        }
+        return out
+    }
+
+    /// The specialists to save with the idea: none until every seat is somebody.
+    static func castRoles(_ seats: [Seat]) -> [CastRole] {
+        seats.contains(where: \.isOpen) ? [] : seats.map { CastRole(role: $0.role, brief: $0.brief) }
+    }
+
+    /// Who chairs: a solo table is one call on its seats' model; a mixed one is chaired by the picked model.
+    static func chairModel(_ seats: [Seat], picked: String) -> String { isSolo(seats) ? seats.first?.model ?? picked : picked }
+
     /// Seats over the providers that can run now. Several cloud providers: a mixed table, the current model in the first
     /// seat. One provider: a solo cast on the current model. Local models join only when nothing else can.
     static func defaultSeats(current: String, ready: [ProviderStatus], roles names: [String] = roles.map(\.name), free: [ModelOption] = []) -> [Seat] {
@@ -172,7 +202,12 @@ enum Roundtable {
     /// The last part of the conversation, so callbacks and grudges carry over between rounds.
     static func history(_ table: [TableMessage], limit: Int = 12) -> String {
         let lines = table.suffix(limit).map { m -> String in
-            let who = m.role == "You" ? "The person" : m.role == "Chair" ? "Chair" : "\(m.name ?? m.role) (\(m.role))"
+            let who: String
+            switch m.role {
+            case .you: who = "The person"
+            case .chair: who = "Chair"
+            case .seat(let role): who = "\(m.name ?? role) (\(role))"
+            }
             return "- \(who)\(m.to.map { " → \($0)" } ?? ""): \(m.text)"
         }
         return lines.isEmpty ? "" : "\n\nEARLIER AT THE TABLE (call back to it when it helps):\n" + lines.joined(separator: "\n")
@@ -329,6 +364,110 @@ enum Roundtable {
         var done: Bool
     }
 
+    /// Where a seat is in the round.
+    enum SeatState: Equatable, Sendable {
+        case waiting, thinking, proposed([String]), failed, replying, replied, quiet
+        var label: String {
+            switch self {
+            case .waiting: return "Waiting"
+            case .thinking: return "Thinking…"
+            case .proposed(let p): return "Proposed \(p.count)"
+            case .failed: return "Couldn't answer"
+            case .replying: return "Replying…"
+            case .replied: return "Replied"
+            case .quiet: return "Stayed quiet"
+            }
+        }
+        var isDone: Bool {
+            switch self {
+            case .proposed, .failed, .replied, .quiet: return true
+            case .waiting, .thinking, .replying: return false
+            }
+        }
+    }
+
+    /// One round as the person watches it: who is seated, where each seat is, and the transcript so far.
+    struct Meeting {
+        let round: Int
+        private(set) var seats: [Seat] = []
+        private(set) var chairModel = ""
+        /// Each seat of a mixed table, once everyone at it is somebody.
+        private(set) var scouts: [Scout] = []
+        private(set) var lines: [TableMessage] = []
+        private(set) var typing: Set<UUID> = []   // lines still being typed
+        private var keys: [String: UUID] = [:]
+        private(set) var isLive = true
+
+        init(round: Int, seats: [Seat], picked: String) { self.round = round; seat(seats, picked: picked) }
+
+        mutating func seat(_ seats: [Seat], picked: String) {
+            self.seats = seats
+            chairModel = Roundtable.chairModel(seats, picked: picked)
+            scouts = Roundtable.isSolo(seats) || seats.contains(where: \.isOpen) ? []
+                : seats.map { Scout(id: $0.role, lens: $0.role, status: SeatState.waiting.label, model: $0.model, seat: .waiting) }
+        }
+
+        /// Lines that arrived or grew.
+        mutating func hear(_ batch: [LiveLine]) {
+            let cast = Roundtable.personas(seats.map(\.role))
+            for l in batch {
+                let i = keys[l.key].flatMap { id in lines.firstIndex { $0.id == id } } ?? lines.count
+                if i == lines.count {
+                    let m = TableMessage(round: round, role: .seat(""), model: "", text: "")
+                    keys[l.key] = m.id; lines.append(m)
+                }
+                // Who speaks can still be half-written when a line first appears, so it's read on every update.
+                lines[i].role = Speaker(l.role); lines[i].name = cast[l.role]?.name
+                lines[i].model = seats.first { $0.role == l.role }?.model ?? chairModel
+                lines[i].text = l.text; lines[i].to = l.to
+                if l.done { typing.remove(lines[i].id) } else { typing.insert(lines[i].id) }
+            }
+        }
+
+        mutating func move(_ role: String, to state: SeatState) {
+            if case .proposed(let p) = state, let id = keys["o-\(role)"], let i = lines.firstIndex(where: { $0.id == id }) {
+                lines[i].proposals = p   // pinned to its opening line
+            }
+            guard let i = scouts.firstIndex(where: { $0.id == role }) else { return }
+            scouts[i].seat = state; scouts[i].status = state.label; scouts[i].done = state.isDone
+        }
+
+        /// Seats that have the floor but not yet a word up.
+        var yetToSpeak: [Scout] {
+            let speaking = Set(lines.filter { typing.contains($0.id) }.map(\.role.name))
+            return scouts.filter { s in
+                let said = lines.filter { $0.role.name == s.lens }.count
+                guard !speaking.contains(s.lens) else { return false }
+                switch s.seat {
+                case .thinking: return said == 0
+                case .replying: return said <= 1
+                default: return false
+                }
+            }
+        }
+        /// Nobody is talking and no seat is left to: the chair is next.
+        var chairHasFloor: Bool { typing.isEmpty && scouts.allSatisfy(\.done) }
+
+        /// Ends the round: what was said, for the idea to keep.
+        mutating func adjourn() -> [TableMessage] {
+            let said = lines.filter { !$0.text.isEmpty }
+            lines = []; typing = []; keys = [:]; isLive = false
+            return said
+        }
+
+        /// The chair's verdict closes the round. A solo cast has no separate seat calls, so each seat's part is read off
+        /// the lens of the nodes it raised.
+        mutating func close(_ turn: TurnResult) -> [TableMessage] {
+            if Roundtable.isSolo(seats) {
+                for s in seats {
+                    let mine = turn.nodes.filter { $0.lens?.caseInsensitiveCompare(s.role) == .orderedSame }
+                    if !mine.isEmpty, let i = lines.firstIndex(where: { $0.role.name == s.role }) { lines[i].proposals = mine.map { $0.label ?? $0.title } }
+                }
+            }
+            return adjourn() + [TableMessage(round: round, role: .chair, model: chairModel, text: Roundtable.verdict(turn))]
+        }
+    }
+
     private struct Replies: Decodable { struct Reply: Decodable { var to: String?; var says: String }; var replies: [Reply] }
 
     /// One round, live. A solo cast is one call that writes the conversation, then the nodes. A mixed table
@@ -338,7 +477,7 @@ enum Roundtable {
     static func run(_ base: ThinkRequest, seats: [Seat], topic: String, history: String = "", said: String? = nil,
                     crosstalk: Bool = true, runner: Thinking,
                     onLine: @escaping @Sendable (LiveLine) -> Void,
-                    onSeat: @escaping @Sendable (String, String, Bool, TurnResult?) -> Void,
+                    onSeat: @escaping @Sendable (String, SeatState) -> Void,
                     onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         var chair = base
         chair.resume = nil; chair.deep = false
@@ -389,7 +528,7 @@ enum Roundtable {
                 let (turn, floor) = AsyncStream.makeStream(of: String.self)   // the line this seat spoke, then the floor is free
                 group.addTask {
                     defer { floor.finish() }
-                    onSeat(seat.role, "Thinking…", false, nil)
+                    onSeat(seat.role, .thinking)
                     let draft = LiveDraft()
                     do {
                         let t = try StreamParser.decodeTurn(try await runner.run(request) { e in
@@ -401,10 +540,10 @@ enum Roundtable {
                             onLine(LiveLine(key: "o-\(seat.role)", role: seat.role, to: to(t.to), text: t.says, done: true))
                             floor.yield(spoken(seat, to(t.to), t.says))   // ignored when it was already heard live
                         }
-                        onSeat(seat.role, "Proposed \(t.nodes.count)", true, t)
+                        onSeat(seat.role, .proposed(t.nodes.map { $0.label ?? $0.title }))
                         return (i, t)
                     } catch {
-                        onSeat(seat.role, "Couldn't answer", true, nil)
+                        onSeat(seat.role, .failed)
                         return (i, nil)
                     }
                 }
@@ -423,7 +562,7 @@ enum Roundtable {
             onEvent(.status("The table is talking it over…"))
             for seat in speakers {
                 try Task.checkCancellation()
-                onSeat(seat.role, "Replying…", false, nil)
+                onSeat(seat.role, .replying)
                 var r = base
                 r.model = seat.model; r.effort = seat.effort; r.resume = nil; r.deep = false; r.dirs = []
                 r.system = replySystem; r.schema = replySchema
@@ -442,9 +581,9 @@ enum Roundtable {
                         onLine(LiveLine(key: key + "\(j)", role: seat.role, to: to(row.to), text: row.says, done: true))
                         talk.append(spoken(seat, to(row.to), row.says))
                     }
-                    onSeat(seat.role, "Replied", true, nil)
+                    onSeat(seat.role, .replied)
                 } catch {
-                    onSeat(seat.role, "Stayed quiet", true, nil)
+                    onSeat(seat.role, .quiet)
                 }
             }
             try Task.checkCancellation()

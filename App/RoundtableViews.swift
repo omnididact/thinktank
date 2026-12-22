@@ -2,9 +2,10 @@ import SwiftUI
 
 /// A seat's face: its specialty as a symbol on a colour of its own, and the provider playing it as a badge.
 struct SeatAvatar: View {
-    let role: String
+    let speaker: Speaker
     let model: String
     var size: CGFloat = 28
+    private var role: String { speaker.name }
 
     var body: some View {
         let provider = Provider.parse(model).provider
@@ -13,19 +14,19 @@ struct SeatAvatar: View {
                 .overlay(Circle().stroke(.white.opacity(0.18)))
                 .overlay(Image(systemName: Self.symbol(role)).font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(.white))
                 .frame(width: size, height: size)
-            if role != "Chair" {
+            if speaker != .chair {
                 ProviderLogo(provider: provider)
                     .frame(width: size * 0.36, height: size * 0.36).padding(size * 0.06)
                     .background(Circle().fill(Theme.bg)).overlay(Circle().stroke(.white.opacity(0.15)))
                     .offset(x: size * 0.08, y: size * 0.08)
             }
         }
-        .help("\(role)\(role == "Chair" ? "" : ", played by \(provider.name)")")
+        .help("\(role)\(speaker == .chair ? "" : ", played by \(provider.name)")")
     }
 
     /// A stable colour per specialty, so the same seat looks the same in every round.
     private var hue: Color {
-        if role == "Chair" { return Theme.accent }
+        if speaker == .chair { return Theme.accent }
         var h: UInt64 = 0xcbf29ce484222325
         for b in role.lowercased().utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         return Color(hue: Double(h % 360) / 360, saturation: 0.55, brightness: 0.75)
@@ -63,7 +64,6 @@ struct TableTranscript: View {
         let messages = (thinker.idea?.table ?? []) + thinker.liveTable
         let rounds = Array(Set(messages.map(\.round))).sorted()
         let cast = Roundtable.personas(thinker.seats.map(\.role))
-        let speaking = Set(thinker.liveTable.filter { thinker.liveTyping.contains($0.id) }.map(\.role))
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.m) {
@@ -77,17 +77,13 @@ struct TableTranscript: View {
                             Bubble(message: m, modelName: name(m.model), typing: thinker.liveTyping.contains(m.id))
                         }
                     }
-                    if thinker.tableLive {
-                        // Seats still thinking before their first word.
-                        ForEach(thinker.scouts.filter { s in
-                            // Dots until its first word, only for whoever has the floor.
-                            let said = thinker.liveTable.filter { $0.role == s.lens }.count
-                            return !s.done && s.status != "Waiting" && s.model != nil && !speaking.contains(s.lens) && (said == 0 || (said == 1 && s.status.hasPrefix("Replying")))
-                        }) { s in
-                            Waiting(role: s.lens, model: s.model ?? "", name: cast[s.lens]?.name ?? s.lens)
+                    if let meeting = thinker.meeting, meeting.isLive {
+                        // Seats still thinking before their first word; dots only for whoever has the floor.
+                        ForEach(meeting.yetToSpeak) { s in
+                            Waiting(speaker: .seat(s.lens), model: s.model ?? "", name: cast[s.lens]?.name ?? s.lens)
                         }
-                        if speaking.isEmpty && (thinker.scouts.isEmpty || thinker.scouts.allSatisfy(\.done)) {
-                            Waiting(role: "Chair", model: thinker.chairModel(thinker.seats), name: thinker.liveTable.isEmpty && thinker.scouts.isEmpty ? "The table" : "Chair")
+                        if meeting.chairHasFloor {
+                            Waiting(speaker: .chair, model: meeting.chairModel, name: meeting.lines.isEmpty && meeting.scouts.isEmpty ? "The table" : "Chair")
                         }
                     }
                     Color.clear.frame(height: 1).id("end")
@@ -105,10 +101,10 @@ struct TableTranscript: View {
     }
 
     private struct Waiting: View {
-        let role: String, model: String, name: String
+        let speaker: Speaker, model: String, name: String
         var body: some View {
             HStack(spacing: Theme.s) {
-                SeatAvatar(role: role, model: model, size: 24)
+                SeatAvatar(speaker: speaker, model: model, size: 24)
                 Text(name).font(.tt(Theme.small, .semibold))
                 TypingDots()
             }
@@ -122,19 +118,19 @@ struct TableTranscript: View {
         let typing: Bool
 
         var body: some View {
-            let chair = message.role == "Chair", you = message.role == "You"
+            let chair = message.role == .chair, you = message.role == .you
             HStack(alignment: .top, spacing: Theme.s) {
-                if you { Spacer(minLength: 40) } else { SeatAvatar(role: message.role, model: message.model, size: 28) }
+                if you { Spacer(minLength: 40) } else { SeatAvatar(speaker: message.role, model: message.model, size: 28) }
                 VStack(alignment: you ? .trailing : .leading, spacing: Theme.xs) {
                     HStack(spacing: Theme.xs) {
-                        Text(you ? "You" : message.name ?? message.role).font(.tt(Theme.body, .semibold))
+                        Text(you ? "You" : message.name ?? message.role.name).font(.tt(Theme.body, .semibold))
                         if let to = message.to {
-                            Text(to.lowercased() == "you" ? "→ you" : "↩ \(to)")
+                            Text(message.answersThePerson ? "→ you" : "↩ \(to)")
                                 .font(.tt(Theme.small, .semibold))
-                                .foregroundStyle(to.lowercased() == "you" ? Theme.accent : .secondary)
+                                .foregroundStyle(message.answersThePerson ? Theme.accent : .secondary)
                         }
                         if !chair && !you {
-                            Text(message.name == nil ? modelName : "\(message.role) · \(modelName)")
+                            Text(message.name == nil ? modelName : "\(message.role.name) · \(modelName)")
                                 .font(.tt(Theme.small)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }

@@ -332,7 +332,7 @@ struct ScoutLayer: View {
             let p = CGPoint(x: origin.x + cos(a) * 470 * zoom, y: origin.y + sin(a) * 290 * zoom)
             VStack(spacing: Theme.xs) {
                 if let m = s.model {
-                    SeatAvatar(role: s.lens, model: m, size: 40)
+                    SeatAvatar(speaker: Speaker(s.lens), model: m, size: 40)
                     Text(s.lens).font(.tt(Theme.body, .semibold))
                 } else {
                     HStack(spacing: Theme.xs) {
