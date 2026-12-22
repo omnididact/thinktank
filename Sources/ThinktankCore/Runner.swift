@@ -62,11 +62,12 @@ final class ClaudeCLI: Thinking {
     func run(_ request: ThinkRequest, onEvent: @escaping @Sendable (StreamEvent) -> Void) async throws -> ResultInfo {
         guard let bin = Shell.locate("claude") else { throw ThinkError.claudeNotFound }
         var final: ResultInfo?
+        var parser = StreamParser()
         // The prompt goes over stdin so its size and leading characters never matter.
         // The limits bound deep mode: a few scouts, no scouts-of-scouts.
         let r = try await Shell.stream(bin, Self.arguments(for: request), stdin: request.prompt, cwd: workDir,
                                        env: ["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "4", "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1"]) { line in
-            for event in StreamParser.parse(line) {
+            for event in parser.parse(line) {
                 if case .result(let r) = event { final = r } else { onEvent(event) }
             }
             return true

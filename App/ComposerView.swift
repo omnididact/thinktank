@@ -190,7 +190,7 @@ struct ComposerView: View {
             chips { ForEach(seats) { s in
                 let m = thinker.providers.flatMap(\.models).first { $0.id == s.model }
                 HStack(spacing: 5) {
-                    SeatAvatar(role: s.role, model: s.model, size: 16)
+                    SeatAvatar(speaker: Speaker(s.role), model: s.model, size: 16)
                     Menu(s.role) {
                         ForEach(thinker.pickableProviders) { p in
                             Section(p.provider.name) {

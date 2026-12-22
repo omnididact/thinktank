@@ -327,12 +327,28 @@ struct CastRole: Codable, Equatable { var role: String; var brief: String = "" }
 struct TableMessage: Codable, Equatable, Identifiable {
     var id = UUID()
     var round: Int
-    var role: String          // the seat's specialty, "Chair", or "You"
+    var role: Speaker
     var model: String         // who played it
     var text: String
     var proposals: [String] = []
     var name: String? = nil   // the seat's character, e.g. "Vera"
     var to: String? = nil     // who it answers: a name, "you", or nil for the table
+    var answersThePerson: Bool { to?.lowercased() == "you" }
+}
+
+/// Who said a line at the table. Saved as a plain name ("You", "Chair" or the seat's specialty), as ideas always were.
+enum Speaker: Equatable, Sendable, Codable {
+    case you, chair, seat(String)
+    init(_ name: String) { self = name == "You" ? .you : name == "Chair" ? .chair : .seat(name) }
+    var name: String {
+        switch self {
+        case .you: return "You"
+        case .chair: return "Chair"
+        case .seat(let role): return role
+        }
+    }
+    init(from d: Decoder) throws { self.init(try d.singleValueContainer().decode(String.self)) }
+    func encode(to e: Encoder) throws { var c = e.singleValueContainer(); try c.encode(name) }
 }
 
 /// A complete idea, frozen: the next round of the map builds on it.
