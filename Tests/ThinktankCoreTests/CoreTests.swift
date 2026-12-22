@@ -688,6 +688,23 @@ final class ThinkerTests: XCTestCase {
         XCTAssertTrue(t.briefHTML()?.contains("<svg") ?? false)
     }
 
+    func testDecisionsMadeDuringAConnectionSearchAreActedOnWhenItEnds() async {
+        let found = ResultInfo(sessionID: nil, isError: false, text: "", structured: try! JSONEncoder().encode(BridgeResult(profiles: [], bridges: [])), cost: nil)
+        for search in [Result<ResultInfo, ThinkError>.success(found), .failure(.failed("offline"))] {
+            let (t, r, _) = make([ok("S1", turn([n("n1")])), ok("S2", turn([n("n1", "root", .question)])), search, ok("S2", turn([n("n2", "t1-n1")]))])
+            t.submit("idea one"); await settle(t)
+            t.newIdea(); t.submit("idea two"); await settle(t)
+            t.findBridges(between: t.ideas.map(\.id))
+            t.choose("t1-n1", "Me")
+            XCTAssertEqual(r.calls.count, 2, "the search is still running")
+            await settle(t)
+            XCTAssertEqual(r.calls.count, 4, "the decision got its own turn after the search")
+            XCTAssertTrue(r.calls.last!.prompt.contains("ACTION: update") && r.calls.last!.prompt.contains(": Me"))
+            XCTAssertNotNil(t.idea?.node("t2-n2"), "the map grew from the decision")
+            if case .failure = search { XCTAssertEqual(t.error, "offline", "the search's error stays on screen") }
+        }
+    }
+
     func testUndoRedoWalksMapChangesAndTurns() async {
         let (t, _, _) = make([ok("S1", turn([n("n1"), n("n2")])), ok("S1", turn([n("n3", "t1-n1")]))])
         // The app's undo manager groups by event; here each step gets its own group by hand.
